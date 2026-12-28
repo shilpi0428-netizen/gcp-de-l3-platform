@@ -68,14 +68,36 @@ REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/platform"
 gcloud services enable cloudbuild.googleapis.com artifactregistry.googleapis.com --project "${PROJECT_ID}"
 gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
+# Cloud Build uses the project's Compute Engine default service account for
+# source resolution in this project. Grant it read access to the Cloud Build
+# source bucket before submitting archives.
+PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
+CLOUD_BUILD_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+gcloud storage buckets add-iam-policy-binding "gs://${PROJECT_ID}_cloudbuild" \
+  --member="serviceAccount:${CLOUD_BUILD_SA}" \
+  --role="roles/storage.objectViewer" \
+  --project "${PROJECT_ID}" >/dev/null
+for role in roles/logging.logWriter roles/artifactregistry.writer; do
+  gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+    --member="serviceAccount:${CLOUD_BUILD_SA}" \
+    --role="${role}" >/dev/null
+done
+
 build_push() {
   local name="$1" context="$2" dockerfile="$3"
   echo "    building ${name}..."
-  gcloud builds submit "${context}" \
-    --project "${PROJECT_ID}" \
-    --dockerfile "${dockerfile}" \
-    --tag "${REGISTRY}/${name}:latest" \
-    --timeout=1200s --quiet >/dev/null
+  if [[ "${dockerfile}" == "scripts/Dockerfile.bq_loader" ]]; then
+    gcloud builds submit "${context}" \
+      --project "${PROJECT_ID}" \
+      --config "${ROOT}/scripts/cloudbuild-bq-loader.yaml" \
+      --substitutions "_IMAGE=${REGISTRY}/${name}:latest" \
+      --timeout=1200s --quiet >/dev/null
+  else
+    gcloud builds submit "${context}" \
+      --project "${PROJECT_ID}" \
+      --tag "${REGISTRY}/${name}:latest" \
+      --timeout=1200s --quiet >/dev/null
+  fi
 }
 
 build_push orders-api        "${ROOT}/services/orders_api"        "Dockerfile"

@@ -46,8 +46,14 @@ locals {
   sa_deletion         = google_service_account.sa["deletion-worker"].email
 
   # Human persona groups (documented in docs/governance.md)
-  group_analysts  = "group:${var.analyst_group}"
-  group_support   = "group:${var.support_group}"
+  group_analysts      = "group:${var.analyst_group}"
+  support_group_email = lower(trimspace(replace(var.support_group, "group:", "")))
+  support_group_configured = (
+    local.support_group_email != ""
+    && local.support_group_email != "your-support-group@your-domain.com"
+    && can(regex("^[^@]+@[^@]+$", local.support_group_email))
+  )
+  group_support   = "group:${local.support_group_email}"
   group_engineers = "group:${var.engineer_group}"
 }
 
@@ -215,7 +221,7 @@ resource "google_project_iam_member" "pii_lookup_job_user" {
 
 # Only the support group may invoke pii-lookup — IAM, not an API key.
 resource "google_cloud_run_v2_service_iam_member" "support_invokes_pii_lookup" {
-  count    = var.create_cloud_run_services && var.support_group != "" ? 1 : 0
+  count    = var.create_cloud_run_services && local.support_group_configured ? 1 : 0
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.pii_lookup[0].name

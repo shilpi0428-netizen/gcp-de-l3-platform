@@ -33,8 +33,10 @@ resource "google_bigquery_dataset" "dataset" {
 resource "google_data_catalog_taxonomy" "pii_taxonomy" {
   provider = google-beta
 
-  project                = var.project_id
-  region                 = var.region
+  project = var.project_id
+  # BigQuery datasets are in the US multi-region, so policy tags must also
+  # live in the US location.
+  region                 = "us"
   display_name           = "${var.name_prefix}-data-classification"
   description            = "Data classification taxonomy for column-level security."
   activated_policy_types = ["FINE_GRAINED_ACCESS_CONTROL"]
@@ -60,13 +62,13 @@ resource "google_data_catalog_policy_tag" "pii_contact" {
 
 resource "google_data_catalog_policy_tag_iam_member" "pii_support_reader" {
   provider = google-beta
-  for_each = var.support_group != "" ? {
+  for_each = local.support_group_configured ? {
     for tag in [google_data_catalog_policy_tag.pii, google_data_catalog_policy_tag.pii_contact] :
     tag.display_name => tag.id
   } : {}
   policy_tag = each.value
   role       = "roles/datacatalog.categoryFineGrainedReader"
-  member     = "group:${var.support_group}"
+  member     = local.group_support
 }
 
 resource "google_data_catalog_policy_tag_iam_member" "pii_privacy_legal" {

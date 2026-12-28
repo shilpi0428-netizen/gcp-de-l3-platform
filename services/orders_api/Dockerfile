@@ -12,7 +12,6 @@ RUN pip install --no-cache-dir \
     "google-cloud-secret-manager>=2.20" "faker>=25"
 
 COPY app ./app
-COPY pytest.ini ./pytest.ini 2>/dev/null || true
 
 # Cloud Run injects PORT (default 8080)
 ENV PORT=8080

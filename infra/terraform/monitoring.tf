@@ -308,8 +308,15 @@ resource "google_logging_metric" "dataset_freshness_seconds" {
   filter          = "resource.type=\"cloud_run_revision\" jsonPayload.event=\"dataset_freshness\""
   value_extractor = "EXTRACT(jsonPayload.freshness_seconds)"
   metric_descriptor {
-    metric_kind = "GAUGE"
-    value_type  = "INT64"
+    metric_kind = "DELTA"
+    value_type  = "DISTRIBUTION"
+  }
+  bucket_options {
+    linear_buckets {
+      num_finite_buckets = 100
+      width              = 60
+      offset             = 0
+    }
   }
 }
 

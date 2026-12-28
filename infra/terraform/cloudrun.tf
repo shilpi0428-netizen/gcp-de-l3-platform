@@ -146,7 +146,7 @@ resource "google_cloud_run_v2_service" "pii_lookup" {
       }
       env {
         name  = "SUPPORT_GROUP_EMAILS"
-        value = replace(var.support_group, "group:", "")
+        value = local.support_group_email
       }
     }
     scaling {
