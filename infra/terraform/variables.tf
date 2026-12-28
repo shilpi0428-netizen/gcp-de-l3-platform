@@ -3,6 +3,12 @@ variable "project_id" {
   type        = string
 }
 
+variable "project_number" {
+  description = "GCP project number used to construct deterministic Cloud Run URLs."
+  type        = string
+  default     = ""
+}
+
 variable "region" {
   description = "Primary region for Cloud Run, Dataproc Serverless, Composer."
   type        = string

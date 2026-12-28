@@ -80,6 +80,15 @@ resource "google_cloud_run_v2_service" "orders_api" {
         name  = "SEED_DAYS"
         value = tostring(var.orders_api_dataset_days)
       }
+      startup_probe {
+        tcp_socket {
+          port = 8080
+        }
+        initial_delay_seconds = 0
+        timeout_seconds       = 10
+        period_seconds        = 10
+        failure_threshold     = 30
+      }
       resources {
         limits = {
           cpu    = "2"
@@ -224,7 +233,7 @@ resource "google_cloud_run_v2_job" "orders_extractor" {
         }
         env {
           name  = "ORDERS_API_URL"
-          value = var.create_cloud_run_services ? google_cloud_run_v2_service.orders_api[0].uri : ""
+          value = var.project_number != "" ? "https://${var.name_prefix}-orders-api-${var.project_number}.${var.region}.run.app" : ""
         }
         env {
           name  = "ORDERS_API_TOKEN_SECRET"

@@ -30,6 +30,7 @@ STATE_BUCKET="${TF_STATE_BUCKET:-${PROJECT_ID}-tf-state}"
 if [[ -z "${PROJECT_ID}" || "${PROJECT_ID}" == "(unset)" ]]; then
   echo "ERROR: set PROJECT_ID"; exit 1
 fi
+PROJECT_NUMBER="${PROJECT_NUMBER:-$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)' 2>/dev/null)}"
 
 echo "==> Project: ${PROJECT_ID}  Region: ${REGION}  Prefix: ${NAME_PREFIX}"
 
@@ -61,6 +62,7 @@ if gcloud run services describe "${NAME_PREFIX}-orders-api" \
 fi
 terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="project_id=${PROJECT_ID}" \
+  -var="project_number=${PROJECT_NUMBER}" \
   -var="region=${REGION}" \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
@@ -117,6 +119,7 @@ build_push bq-loader         "${ROOT}"                            "scripts/Docke
 echo "==> [5/8] terraform apply with Cloud Run"
 terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="project_id=${PROJECT_ID}" \
+  -var="project_number=${PROJECT_NUMBER}" \
   -var="region=${REGION}" \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
