@@ -17,7 +17,7 @@
 -- source reads; it is truncated per run (load pattern: WRITE_TRUNCATE partition).
 CREATE TABLE IF NOT EXISTS `${project}.staging.orders` (
   order_id STRING NOT NULL,
-  customer_id STRING NOT NULL,
+  customer_token STRING,
   order_status STRING,
   order_total NUMERIC(18, 2),
   currency STRING,
@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS `${project}.staging.orders` (
   order_date DATE,
   source_run_id STRING,
   run_id STRING,
-  ingested_at TIMESTAMP
+  loaded_at TIMESTAMP
 ) PARTITION BY order_date CLUSTER BY order_id OPTIONS (
-  description = 'Staging: validated incremental orders from a raw extractor run (one row per order_id, latest updated_at in the window). Grain: 1 row per order_id per load. Partition: order_date (DATE(created_at)). Cluster: order_id. Load: WRITE_APPEND per run then MERGE into curated.orders.'
+  description = 'Staging: validated + tokenised orders from a transform run (one row per order_id, latest updated_at in the window). Grain: 1 row per order_id per load. Partition: order_date (DATE(created_at)). Cluster: order_id. Load: per-run append then MERGE into curated.orders.'
 );
 -- ------------------------------------------------------------------ curated
 -- fact orders: 1 row per order_id, latest updated_at. MERGE guarded on updated_at.
@@ -116,7 +116,7 @@ CREATE TABLE IF NOT EXISTS `${project}.curated.fx_rates` (
 -- order_reconciliation: 1 row per order_id
 CREATE TABLE IF NOT EXISTS `${project}.curated.order_reconciliation` (
   order_id STRING NOT NULL,
-  customer_id STRING NOT NULL,
+  customer_token STRING,
   order_status STRING,
   order_total NUMERIC(18, 2),
   currency STRING,

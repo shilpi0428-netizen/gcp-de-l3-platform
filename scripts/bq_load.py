@@ -150,15 +150,15 @@ class LoadResult:
     status: str = "PROVISIONAL"
 
 
-# Map: processed dataset → (staging table, MERGE statement index in 02_merges.sql)
+# (staging table, processed dataset dir, curated target)
 MERGE_TARGETS = [
-    # (staging table, curated target, statement index)
-    ("staging.orders", "curated.orders", 0),
-    ("staging.order_items", "curated.order_items", 1),
-    ("staging.customers", "curated.dim_customer", 2),
-    ("staging.products", "curated.dim_product", 3),
-    ("staging.fx_rates", "curated.fx_rates", 4),
-    ("staging.order_reconciliation", "curated.order_reconciliation", 5),
+    ("staging.orders", "orders", "curated.orders"),
+    ("staging.order_items", "order_items", "curated.order_items"),
+    ("staging.customers", "dim_customer", "curated.dim_customer"),
+    ("staging.customer_pii", "customer_pii", "pii_vault.customer_pii"),
+    ("staging.products", "dim_product", "curated.dim_product"),
+    ("staging.fx_rates", "fx_rates", "curated.fx_rates"),
+    ("staging.order_reconciliation", "order_reconciliation", "curated.order_reconciliation"),
 ]
 
 
@@ -195,14 +195,21 @@ def run_load(
         "force_status": "true" if cfg.force_status else "false",
     }
 
-    # 1. load processed parquet into staging (only datasets present)
+    # 1. load processed parquet into staging (only datasets present).  The
+    # staging rows are scoped by run_id, so clear this run's prior rows first
+    # (idempotent re-run of the loader for the same run_id cannot duplicate).
     if cfg.processed_root:
-        for staged, target, _ in MERGE_TARGETS:
-            ds = staged.split(".")[1]
-            path = os.path.join(cfg.processed_root, _processed_dataset_for(ds))
+        for staged, processed_dataset, _target in MERGE_TARGETS:
+            table = f"{project}.{staged}"
+            path = os.path.join(cfg.processed_root, processed_dataset)
             if os.path.isdir(path) or str(path).startswith("gs://"):
                 try:
-                    gateway.load_parquet(f"{project}.{staged}", path)
+                    if "run_id" in _table_columns(staged):
+                        gateway.query(
+                            f"DELETE FROM `{table}` WHERE run_id = @run_id",
+                            {"run_id": cfg.run_id},
+                        )
+                    gateway.load_parquet(table, path)
                     log.info("staged %s -> %s", path, staged)
                 except Exception:  # noqa: BLE001
                     log.exception("staging load failed for %s", staged)
@@ -259,6 +266,12 @@ def run_load(
         },
     )
     return result
+
+
+def _table_columns(staging_table: str) -> set[str]:
+    """Columns that carry run_id in the staging layer (all but customer_pii
+    also carry run_id; staging.customer_pii has run_id too — see DDL)."""
+    return {"run_id"}
 
 
 def _processed_dataset_for(staging_table: str) -> str:

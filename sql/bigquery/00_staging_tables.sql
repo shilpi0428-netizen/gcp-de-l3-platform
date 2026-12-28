@@ -20,17 +20,18 @@ item_id OPTIONS (
   description = 'Staging: validated + deduped order items from the landing CSVs (latest updated_at per order_id,item_id). Grain: 1 row per (order_id,item_id). Partition: order_date. Cluster: order_id, item_id. Load: WRITE_APPEND per run then MERGE into curated.order_items.'
 );
 CREATE TABLE IF NOT EXISTS `${project}.staging.customers` (
-  customer_id STRING NOT NULL,
-  customer_token STRING NOT NULL,
+  customer_id STRING,
   region STRING,
   segment STRING,
   marketing_consent STRING,
   loyalty_tier STRING,
-  updated_at TIMESTAMP,
-  ingest_date DATE,
+  customer_token STRING,
+  valid_from DATE,
+  valid_to DATE,
+  is_current BOOL,
   run_id STRING
-) PARTITION BY ingest_date CLUSTER BY customer_token OPTIONS (
-  description = 'Staging: latest customer snapshot rows (PII columns intentionally excluded — raw PII goes to staging.customer_pii only). Grain: 1 row per customer_id per snapshot. Partition: ingest_date. Cluster: customer_token. Load: WRITE_APPEND per run then MERGE into curated.dim_customer (SCD2).'
+) PARTITION BY valid_from CLUSTER BY customer_token OPTIONS (
+  description = 'Staging: customer SCD2 versions from the transform run (processed/dim_customer). Grain: 1 row per (customer_id, valid_from). Partition: valid_from. Cluster: customer_token. Load: per-run append (rows tagged run_id) then MERGE into curated.dim_customer. PII columns are intentionally excluded — raw PII goes to staging.customer_pii only.'
 );
 CREATE TABLE IF NOT EXISTS `${project}.staging.customer_pii` (
   customer_id STRING NOT NULL,
@@ -46,15 +47,16 @@ CREATE TABLE IF NOT EXISTS `${project}.staging.customer_pii` (
   description = 'Staging for the PII vault only: raw contact details for the current snapshot, keyed by customer_id. Load: WRITE_TRUNCATE per run then MERGE into pii_vault.customer_pii. Never joined into curated or marts.'
 );
 CREATE TABLE IF NOT EXISTS `${project}.staging.products` (
-  product_id STRING NOT NULL,
+  product_id STRING,
   product_name STRING,
   category STRING,
   list_price NUMERIC(18, 2),
-  updated_at TIMESTAMP,
-  ingest_date DATE,
+  valid_from DATE,
+  valid_to DATE,
+  is_current BOOL,
   run_id STRING
-) PARTITION BY ingest_date CLUSTER BY product_id OPTIONS (
-  description = 'Staging: weekly product catalog snapshot. Grain: 1 row per product_id per snapshot. Partition: ingest_date. Cluster: product_id. Load: WRITE_APPEND per run then MERGE into curated.dim_product (SCD2).'
+) PARTITION BY valid_from CLUSTER BY product_id OPTIONS (
+  description = 'Staging: product SCD2 versions from the transform run (processed/dim_product). Grain: 1 row per (product_id, valid_from). Partition: valid_from. Cluster: product_id. Load: per-run append then MERGE into curated.dim_product.'
 );
 CREATE TABLE IF NOT EXISTS `${project}.staging.fx_rates` (
   rate_date DATE NOT NULL,
@@ -66,7 +68,7 @@ CREATE TABLE IF NOT EXISTS `${project}.staging.fx_rates` (
 );
 CREATE TABLE IF NOT EXISTS `${project}.staging.order_reconciliation` (
   order_id STRING NOT NULL,
-  customer_id STRING NOT NULL,
+  customer_token STRING,
   order_status STRING,
   order_total NUMERIC(18, 2),
   currency STRING,
@@ -82,4 +84,19 @@ CREATE TABLE IF NOT EXISTS `${project}.staging.order_reconciliation` (
   run_id STRING
 ) PARTITION BY order_date CLUSTER BY order_id OPTIONS (
   description = 'Staging: Spark reconciliation output (matched / mismatch / items_pending / items_missing / fx_missing). Grain: 1 row per order_id. Partition: order_date. Load: WRITE_APPEND then MERGE into curated.order_reconciliation.'
+);
+-- --------------------------------------------------- inferred product members
+-- Products sold before the weekly catalog arrives get an inferred member.
+-- Fixed up (removed here, added to dim_product) when the catalog arrives.
+CREATE TABLE IF NOT EXISTS `${project}.curated.dim_product_inferred` (
+  product_id STRING NOT NULL,
+  source     STRING,
+  valid_from DATE NOT NULL,
+  is_current BOOL NOT NULL,
+  run_id     STRING
+)
+PARTITION BY RANGE_BUCKET(valid_from, GENERATE_ARRAY(2024, 2040, 1))
+CLUSTER BY product_id
+OPTIONS (
+  description = 'Inferred product members — product_ids seen in order items before the weekly catalog snapshot arrived. Grain: 1 row per (product_id, valid_from). Removed when the catalog snapshot resolves them into curated.dim_product.'
 );

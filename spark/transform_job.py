@@ -513,7 +513,10 @@ def run_transform(
             "unit_price decimal(18,2), updated_at timestamp",
         )
         rec, orphan_items = reconcile(orders_for_rec, items_for_rec, fx_raw, anchor)
-        rec = rec.withColumn("run_id", F.lit(run_id))
+        # curated/reconciliation holds the token only — never the raw customer_id
+        rec = rec.withColumn("customer_token", tok(F.col("customer_id"))).drop(
+            "customer_id"
+        ).withColumn("run_id", F.lit(run_id))
         write_partitioned_overwrite(
             rec, processed_path(cfg.processed_root, "order_reconciliation"), "order_date"
         )

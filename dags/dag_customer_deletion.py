@@ -44,7 +44,6 @@ dag = make_dag(
         "and writes an evidence record to audit.deletion_requests."
     ),
     tags=["ecommerce-platform", "governance", "deletion"],
-    max_active_runs=1,
 )
 
 with dag:
@@ -83,7 +82,7 @@ with dag:
           WHERE customer_token = target_token
         );
         DELETE FROM `${project}.curated.orders` WHERE customer_token = target_token;
-        DELETE FROM `${project}.curated.order_reconciliation` WHERE customer_id = target_customer;
+        DELETE FROM `${project}.curated.order_reconciliation` WHERE customer_token = target_token;
         DELETE FROM `${project}.curated.dim_customer` WHERE customer_token = target_token;
         DELETE FROM `${project}.curated.dim_customer_inferred` WHERE customer_token = target_token;
         DELETE FROM `${project}.marts.marketing_audience` WHERE customer_token = target_token;

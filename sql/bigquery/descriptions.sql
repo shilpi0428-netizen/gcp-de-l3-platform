@@ -251,3 +251,25 @@ SET OPTIONS (
     description = 'Freshness SLA (seconds) for this dataset.'
   );
 -- marts: query-level descriptions live in the SQL comments and table OPTIONS.
+-- reconciliation columns
+ALTER TABLE `${project}.curated.order_reconciliation` ALTER COLUMN order_id SET OPTIONS (description = 'Order identifier (primary key).');
+ALTER TABLE `${project}.curated.order_reconciliation` ALTER COLUMN customer_token SET OPTIONS (description = 'Keyed customer token (no raw PII).');
+ALTER TABLE `${project}.curated.order_reconciliation` ALTER COLUMN reconciliation_status SET OPTIONS (description = 'matched | mismatch | items_pending | items_missing | fx_missing.');
+ALTER TABLE `${project}.curated.order_reconciliation` ALTER COLUMN items_total SET OPTIONS (description = 'Sum of item line totals in the order currency.');
+ALTER TABLE `${project}.curated.order_reconciliation` ALTER COLUMN usd_items_total SET OPTIONS (description = 'items_total converted to USD (NULL when FX missing).');
+ALTER TABLE `${project}.curated.order_reconciliation` ALTER COLUMN usd_order_total SET OPTIONS (description = 'order_total converted to USD (NULL when FX missing).');
+
+-- marts columns (grain, partition, owner/classification carried from table OPTIONS)
+ALTER TABLE `${project}.marts.revenue_by_region_daily` ALTER COLUMN order_date SET OPTIONS (description = 'Day of the order.');
+ALTER TABLE `${project}.marts.revenue_by_region_daily` ALTER COLUMN region_code SET OPTIONS (description = 'Customer region at the time of the order.');
+ALTER TABLE `${project}.marts.revenue_by_region_daily` ALTER COLUMN completed_orders SET OPTIONS (description = 'Count of completed orders.');
+ALTER TABLE `${project}.marts.revenue_by_region_daily` ALTER COLUMN revenue_usd SET OPTIONS (description = 'USD revenue (line totals converted at the order-day FX rate).');
+
+ALTER TABLE `${project}.marts.revenue_region_pit_vs_current` ALTER COLUMN month SET OPTIONS (description = 'Month (first day).');
+ALTER TABLE `${project}.marts.revenue_region_pit_vs_current` ALTER COLUMN region_code SET OPTIONS (description = 'Region code.');
+ALTER TABLE `${project}.marts.revenue_region_pit_vs_current` ALTER COLUMN revenue_pit_usd SET OPTIONS (description = 'Revenue by customer region at the time of each order (SCD2 point-in-time).');
+ALTER TABLE `${project}.marts.revenue_region_pit_vs_current` ALTER COLUMN revenue_current_region_usd SET OPTIONS (description = 'Revenue by the customer current region.');
+
+ALTER TABLE `${project}.marts.marketing_audience` ALTER COLUMN customer_token SET OPTIONS (description = 'Keyed customer token (no raw PII in this audience).');
+ALTER TABLE `${project}.marts.marketing_audience` ALTER COLUMN region_code SET OPTIONS (description = 'Customer region.');
+ALTER TABLE `${project}.marts.marketing_audience` ALTER COLUMN segment SET OPTIONS (description = 'Customer segment.');

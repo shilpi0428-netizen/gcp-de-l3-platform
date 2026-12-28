@@ -42,7 +42,7 @@ DELETE FROM `{project}.curated.order_items`
 WHERE order_id IN (SELECT order_id FROM `{project}.curated.orders`
                    WHERE customer_token = target_token);
 DELETE FROM `{project}.curated.orders` WHERE customer_token = target_token;
-DELETE FROM `{project}.curated.order_reconciliation` WHERE customer_id = target_customer;
+DELETE FROM `{project}.curated.order_reconciliation` WHERE customer_token = target_token;
 DELETE FROM `{project}.curated.dim_customer` WHERE customer_token = target_token;
 DELETE FROM `{project}.curated.dim_customer_inferred` WHERE customer_token = target_token;
 DELETE FROM `{project}.marts.marketing_audience` WHERE customer_token = target_token;

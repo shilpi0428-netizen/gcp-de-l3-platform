@@ -130,43 +130,16 @@ VALUES (
     S.run_id
   );
 -- --------------------------------------------------------------------------
--- 3. curated.dim_customer  (SCD2 on region / segment / marketing_consent)
---    Source: staging.customers (full snapshot for the run, deduped per key)
---    Step A: insert brand-new members as is_current
---    Step B: close the current version for changed members
---    Step C: insert the new version for changed members
---    Step D: fix up inferred members that now have a real snapshot row
+-- 3. curated.dim_customer  (SCD2; versions computed by the Spark transform)
+--    The Spark job emits the full SCD2 table for the lookback window into
+--    processed/dim_customer (staging.customers). BigQuery merges it on the
+--    SCD2 grain (customer_token, valid_from) — idempotent on rerun, closes
+--    nothing here (the version rows carry valid_to/is_current directly).
+--    Raw customer_id is NOT stored in curated (token only).
 -- --------------------------------------------------------------------------
-MERGE `${project}.curated.dim_customer` T USING (
-  SELECT customer_token,
-    region,
-    segment,
-    marketing_consent,
-    loyalty_tier,
-    @partition_date AS valid_from,
-    run_id,
-    ROW_NUMBER() OVER (
-      PARTITION BY customer_token
-      ORDER BY updated_at DESC
-    ) AS _rn
-  FROM `${project}.staging.customers`
-  WHERE run_id = @run_id QUALIFY _rn = 1
-) S ON T.customer_token = S.customer_token
-AND T.is_current
-WHEN MATCHED
-AND (
-  T.region IS DISTINCT
-  FROM S.region
-    OR T.segment IS DISTINCT
-  FROM S.segment
-    OR T.marketing_consent IS DISTINCT
-  FROM S.marketing_consent
-) THEN
-UPDATE
-SET valid_to = DATE_SUB(@partition_date, INTERVAL 1 DAY),
-  is_current = FALSE
-  WHEN NOT MATCHED THEN
-INSERT (
+MERGE `${project}.curated.dim_customer` T
+USING (
+  SELECT
     customer_token,
     region,
     segment,
@@ -176,185 +149,85 @@ INSERT (
     valid_to,
     is_current,
     run_id
-  )
-VALUES (
-    S.customer_token,
-    S.region,
-    S.segment,
-    S.marketing_consent,
-    S.loyalty_tier,
-    S.valid_from,
-    NULL,
-    TRUE,
-    S.run_id
-  );
--- Step C: insert the new current version for the members we just closed
-MERGE `${project}.curated.dim_customer` T USING (
-  SELECT S.*
   FROM (
-      SELECT customer_token,
-        region,
-        segment,
-        marketing_consent,
-        loyalty_tier,
-        @partition_date AS valid_from,
-        run_id,
-        ROW_NUMBER() OVER (
-          PARTITION BY customer_token
-          ORDER BY updated_at DESC
-        ) AS _rn
-      FROM `${project}.staging.customers`
-      WHERE run_id = @run_id
-    ) S
-  WHERE S._rn = 1
-    AND NOT EXISTS (
-      SELECT 1
-      FROM `${project}.curated.dim_customer` C
-      WHERE C.customer_token = S.customer_token
-        AND C.is_current
-        AND C.region IS NOT DISTINCT
-      FROM S.region
-        AND C.segment IS NOT DISTINCT
-      FROM S.segment
-        AND C.marketing_consent IS NOT DISTINCT
-      FROM S.marketing_consent
-    )
-) S ON T.customer_token = S.customer_token
-AND T.is_current
-WHEN NOT MATCHED THEN
-INSERT (
-    customer_token,
-    region,
-    segment,
-    marketing_consent,
-    loyalty_tier,
-    valid_from,
-    valid_to,
-    is_current,
-    run_id
+    SELECT
+      customer_token, region, segment, marketing_consent, loyalty_tier,
+      valid_from, valid_to, is_current, run_id,
+      ROW_NUMBER() OVER (
+        PARTITION BY customer_token, valid_from
+        ORDER BY is_current DESC
+      ) AS _rn
+    FROM `${project}.staging.customers`
+    WHERE run_id = @run_id
   )
-VALUES (
-    S.customer_token,
-    S.region,
-    S.segment,
-    S.marketing_consent,
-    S.loyalty_tier,
-    S.valid_from,
-    NULL,
-    TRUE,
-    S.run_id
-  );
+  WHERE _rn = 1
+) S
+ON T.customer_token = S.customer_token AND T.valid_from = S.valid_from
+WHEN MATCHED THEN
+  UPDATE SET
+    region = S.region,
+    segment = S.segment,
+    marketing_consent = S.marketing_consent,
+    loyalty_tier = S.loyalty_tier,
+    valid_to = S.valid_to,
+    is_current = S.is_current,
+    run_id = S.run_id
+WHEN NOT MATCHED THEN
+  INSERT (customer_token, region, segment, marketing_consent, loyalty_tier,
+          valid_from, valid_to, is_current, run_id)
+  VALUES (S.customer_token, S.region, S.segment, S.marketing_consent,
+          S.loyalty_tier, S.valid_from, S.valid_to, S.is_current, S.run_id);
+
 -- Step D: inferred members that now appear in a real snapshot are removed
 -- (their real versions are now in dim_customer)
 DELETE FROM `${project}.curated.dim_customer_inferred` I
 WHERE I.customer_token IN (
-    SELECT customer_token
-    FROM `${project}.staging.customers`
-    WHERE run_id = @run_id
-  );
+  SELECT customer_token FROM `${project}.staging.customers`
+  WHERE run_id = @run_id AND is_current
+);
+
 -- --------------------------------------------------------------------------
--- 4. curated.dim_product  (SCD2 on product_name / category / list_price)
+-- 4. curated.dim_product  (SCD2; versions computed by the Spark transform)
 -- --------------------------------------------------------------------------
-MERGE `${project}.curated.dim_product` T USING (
-  SELECT product_id,
-    product_name,
-    category,
-    list_price,
-    @partition_date AS valid_from,
-    run_id,
-    ROW_NUMBER() OVER (
-      PARTITION BY product_id
-      ORDER BY updated_at DESC
-    ) AS _rn
-  FROM `${project}.staging.products`
-  WHERE run_id = @run_id QUALIFY _rn = 1
-) S ON T.product_id = S.product_id
-AND T.is_current
-WHEN MATCHED
-AND (
-  T.product_name IS DISTINCT
-  FROM S.product_name
-    OR T.category IS DISTINCT
-  FROM S.category
-    OR T.list_price IS DISTINCT
-  FROM S.list_price
-) THEN
-UPDATE
-SET valid_to = DATE_SUB(@partition_date, INTERVAL 1 DAY),
-  is_current = FALSE
-  WHEN NOT MATCHED THEN
-INSERT (
-    product_id,
-    product_name,
-    category,
-    list_price,
-    valid_from,
-    valid_to,
-    is_current,
-    run_id
-  )
-VALUES (
-    S.product_id,
-    S.product_name,
-    S.category,
-    S.list_price,
-    S.valid_from,
-    NULL,
-    TRUE,
-    S.run_id
-  );
-MERGE `${project}.curated.dim_product` T USING (
-  SELECT S.*
+MERGE `${project}.curated.dim_product` T
+USING (
+  SELECT
+    product_id, product_name, category, list_price, valid_from, valid_to,
+    is_current, run_id
   FROM (
-      SELECT product_id,
-        product_name,
-        category,
-        list_price,
-        @partition_date AS valid_from,
-        run_id,
-        ROW_NUMBER() OVER (
-          PARTITION BY product_id
-          ORDER BY updated_at DESC
-        ) AS _rn
-      FROM `${project}.staging.products`
-      WHERE run_id = @run_id
-    ) S
-  WHERE S._rn = 1
-    AND NOT EXISTS (
-      SELECT 1
-      FROM `${project}.curated.dim_product` C
-      WHERE C.product_id = S.product_id
-        AND C.is_current
-        AND C.product_name IS NOT DISTINCT
-      FROM S.product_name
-        AND C.category IS NOT DISTINCT
-      FROM S.category
-        AND C.list_price IS NOT DISTINCT
-      FROM S.list_price
-    )
-) S ON T.product_id = S.product_id
-AND T.is_current
-WHEN NOT MATCHED THEN
-INSERT (
-    product_id,
-    product_name,
-    category,
-    list_price,
-    valid_from,
-    valid_to,
-    is_current,
-    run_id
+    SELECT
+      product_id, product_name, category, list_price, valid_from, valid_to,
+      is_current, run_id,
+      ROW_NUMBER() OVER (
+        PARTITION BY product_id, valid_from
+        ORDER BY is_current DESC
+      ) AS _rn
+    FROM `${project}.staging.products`
+    WHERE run_id = @run_id
   )
-VALUES (
-    S.product_id,
-    S.product_name,
-    S.category,
-    S.list_price,
-    S.valid_from,
-    NULL,
-    TRUE,
-    S.run_id
-  );
+  WHERE _rn = 1
+) S
+ON T.product_id = S.product_id AND T.valid_from = S.valid_from
+WHEN MATCHED THEN
+  UPDATE SET
+    product_name = S.product_name,
+    category = S.category,
+    list_price = S.list_price,
+    valid_to = S.valid_to,
+    is_current = S.is_current,
+    run_id = S.run_id
+WHEN NOT MATCHED THEN
+  INSERT (product_id, product_name, category, list_price, valid_from,
+          valid_to, is_current, run_id)
+  VALUES (S.product_id, S.product_name, S.category, S.list_price,
+          S.valid_from, S.valid_to, S.is_current, S.run_id);
+
+DELETE FROM `${project}.curated.dim_product_inferred` I
+WHERE I.product_id IN (
+  SELECT product_id FROM `${project}.staging.products`
+  WHERE run_id = @run_id AND is_current
+);
+
 -- --------------------------------------------------------------------------
 -- 5. curated.fx_rates  (grain: rate_date, currency)
 -- --------------------------------------------------------------------------
@@ -381,7 +254,7 @@ VALUES (S.rate_date, S.currency, S.rate_to_usd, S.run_id);
 -- --------------------------------------------------------------------------
 MERGE `${project}.curated.order_reconciliation` T USING (
   SELECT order_id,
-    customer_id,
+    customer_token,
     order_status,
     order_total,
     currency,
@@ -400,7 +273,7 @@ MERGE `${project}.curated.order_reconciliation` T USING (
 ) S ON T.order_id = S.order_id
 WHEN MATCHED THEN
 UPDATE
-SET customer_id = S.customer_id,
+SET customer_token = S.customer_token,
   order_status = S.order_status,
   order_total = S.order_total,
   currency = S.currency,
@@ -417,7 +290,7 @@ SET customer_id = S.customer_id,
   WHEN NOT MATCHED THEN
 INSERT (
     order_id,
-    customer_id,
+    customer_token,
     order_status,
     order_total,
     currency,
@@ -434,7 +307,7 @@ INSERT (
   )
 VALUES (
     S.order_id,
-    S.customer_id,
+    S.customer_token,
     S.order_status,
     S.order_total,
     S.currency,
@@ -539,72 +412,35 @@ VALUES (
 -- 9. pii_vault.customer_pii  (grain: customer_id; do not resurrect deleted)
 -- --------------------------------------------------------------------------
 MERGE `${project}.pii_vault.customer_pii` T USING (
-  SELECT customer_id,
-    customer_token,
-    name,
-    email,
-    phone,
-    address,
-    region,
-    updated_at,
-    CURRENT_TIMESTAMP() AS loaded_at,
-    run_id
-  FROM `${project}.staging.customer_pii`
-  WHERE run_id = @run_id QUALIFY ROW_NUMBER() OVER (
-      PARTITION BY customer_id
-      ORDER BY updated_at DESC
-    ) = 1
-) S ON T.customer_id = S.customer_id
-WHEN MATCHED
-AND T.deleted_at IS NULL
-AND S.updated_at >= T.updated_at THEN
-UPDATE
-SET customer_token = S.customer_token,
-  name = S.name,
-  email = S.email,
-  phone = S.phone,
-  address = S.address,
-  region = S.region,
-  updated_at = S.updated_at,
-  loaded_at = S.loaded_at,
-  run_id = S.run_id
-  WHEN NOT MATCHED BY TARGET
-  AND NOT EXISTS (
-    -- a deletion marker lives in audit.deletion_requests; never resurrect a
-    -- customer who has an open deletion request
-    SELECT 1
-    FROM `${project}.audit.deletion_requests` D
-    WHERE D.customer_id = (
-        SELECT customer_id
-        FROM `${project}.staging.customer_pii` P
-        WHERE P.customer_id = S.customer_id
-        LIMIT 1
-      )
-      AND D.status = 'COMPLETED'
-  ) THEN
-INSERT (
-    customer_id,
-    customer_token,
-    name,
-    email,
-    phone,
-    address,
-    region,
-    updated_at,
-    loaded_at,
-    run_id,
-    deleted_at
+  SELECT
+    customer_id, customer_token, name, email, phone, address, region,
+    updated_at, CURRENT_TIMESTAMP() AS loaded_at, run_id
+  FROM (
+    SELECT
+      P.*,
+      ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY updated_at DESC) AS _rn
+    FROM `${project}.staging.customer_pii` P
+    WHERE P.run_id = @run_id
   )
-VALUES (
-    S.customer_id,
-    S.customer_token,
-    S.name,
-    S.email,
-    S.phone,
-    S.address,
-    S.region,
-    S.updated_at,
-    S.loaded_at,
-    S.run_id,
-    NULL
-  );
+  WHERE _rn = 1
+    AND customer_id NOT IN (
+      SELECT customer_id FROM `${project}.audit.deletion_requests`
+      WHERE status = 'COMPLETED'
+    )
+) S ON T.customer_id = S.customer_id
+WHEN MATCHED AND T.deleted_at IS NULL AND S.updated_at >= T.updated_at THEN
+  UPDATE SET
+    customer_token = S.customer_token,
+    name = S.name,
+    email = S.email,
+    phone = S.phone,
+    address = S.address,
+    region = S.region,
+    updated_at = S.updated_at,
+    loaded_at = S.loaded_at,
+    run_id = S.run_id
+WHEN NOT MATCHED THEN
+  INSERT (customer_id, customer_token, name, email, phone, address, region,
+          updated_at, loaded_at, run_id, deleted_at)
+  VALUES (S.customer_id, S.customer_token, S.name, S.email, S.phone,
+          S.address, S.region, S.updated_at, S.loaded_at, S.run_id, NULL);
