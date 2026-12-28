@@ -1,0 +1,52 @@
+# Data contract — orders (source: orders-api, REST)
+# Enforced by: services/orders_extractor (extraction) and spark/transform_job.py
+# (schema gate + validation).
+name: orders
+version: 1.0.0
+description: >
+  Upstream order records from the simulated Orders API. One row per order_id,
+  latest updated_at wins. Contains a customer identifier — it is tokenised
+  during enrichment and never lands in curated/marts.
+owner: data-platform-team@example.com
+classification: INTERNAL
+refresh:
+  frequency: hourly
+  schedule: "0 * * * *"
+  cut_off: "T+1h"
+  window: >
+    [logical_date, logical_date + 1h) — derived from the Airflow logical date,
+    never wall-clock time; backfills of any date range are supported.
+source:
+  kind: rest_api
+  service: orders-api
+  endpoint: /v1/orders
+  auth: "Bearer token from Secret Manager (secret: orders-api-token)"
+  pagination: page_token / next_page_token, page_size <= 500
+schema:
+  type: json
+  primary_key: [order_id]
+  fields:
+    - {name: order_id, type: string, nullable: false, classification: INTERNAL}
+    - {name: customer_id, type: string, nullable: false, classification: CONFIDENTIAL}
+    - {name: order_status, type: enum, nullable: false, values: [placed, completed, cancelled, refunded]}
+    - {name: order_total, type: decimal(18,2), nullable: false, min: 0}
+    - {name: currency, type: enum, nullable: false, values: [USD, EUR, GBP, INR]}
+    - {name: created_at, type: timestamp, nullable: false}
+    - {name: updated_at, type: timestamp, nullable: false}
+  breaking_changes:
+    - rename: order_total
+    - enum_removal: [order_status, currency]
+  additive_changes: allowed
+dq_rules:
+  - {name: uniqueness, rule: "one row per order_id after dedupe on latest updated_at", severity: fail}
+  - {name: not_null, rule: "order_id, customer_id, order_status, currency, created_at, updated_at not null", severity: fail}
+  - {name: ranges, rule: "order_total >= 0; order_status in enum; currency in enum", severity: fail}
+  - {name: freshness, rule: "latest partition <= 1 hour old (operations SLO)", severity: alert}
+  - {name: volume, rule: "row count within 50% of trailing 7-day average", severity: alert}
+  - {name: reconciliation, rule: "USD totals NULL when FX missing; mismatch rate <= 10%", severity: alert}
+chaos:
+  - "429 with Retry-After on ~10% of calls; hard limit 5 rps per token"
+  - "500/503 on ~3% of calls"
+  - "occasional slow responses > 30s"
+  - "the same record returned on consecutive pages"
+  - "invalid tokens rejected with 401"

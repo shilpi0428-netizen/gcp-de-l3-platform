@@ -1,0 +1,144 @@
+# Data contract — customers (source: file-generator, CSV full snapshot)
+# Enforced by: spark/transform_job.py schema gate + validation; PII is
+# tokenised on read and routed to the restricted vault only.
+name: customers
+version: 1.0.0
+description: >
+  Daily full customer snapshot with synthetic PII (Faker), region, segment
+  and marketing_consent. ~0.5% of customers change region or consent per day;
+  some customers appear in orders days before they appear in a snapshot.
+  Consumers only ever see customer_token — never the raw customer_id or PII.
+owner: data-platform-team@example.com
+classification: PII
+refresh:
+  frequency: daily
+  schedule: "0 3 * * *"
+  cut_off: "03:00 UTC"
+source:
+  kind: file_drop
+  service: file-generator
+  path: "gs://{landing_bucket}/landing/customers/customers_{date}.csv"
+  marker: "customers_{date}.csv._SUCCESS"
+  atomic_write: true
+schema:
+  type: csv
+  header:
+    [
+      customer_id,
+      name,
+      email,
+      phone,
+      address,
+      region,
+      segment,
+      marketing_consent,
+      updated_at,
+    ]
+  primary_key: [customer_id]
+  fields:
+    - {
+        name: customer_id,
+        type: string,
+        nullable: false,
+        classification: PII,
+        handling: "tokenised to customer_token (HMAC-SHA256, key in Secret Manager)",
+      }
+    - {
+        name: name,
+        type: string,
+        nullable: true,
+        classification: PII,
+        handling: "vault only",
+      }
+    - {
+        name: email,
+        type: string,
+        nullable: true,
+        classification: PII,
+        handling: "vault only",
+      }
+    - {
+        name: phone,
+        type: string,
+        nullable: true,
+        classification: PII,
+        handling: "vault only",
+      }
+    - {
+        name: address,
+        type: string,
+        nullable: true,
+        classification: PII,
+        handling: "vault only",
+      }
+    - {
+        name: region,
+        type: enum,
+        nullable: false,
+        values: [US, EU, UK, IN],
+        classification: INTERNAL,
+      }
+    - {
+        name: segment,
+        type: enum,
+        nullable: false,
+        values: [retail, loyalty, vip, new],
+        classification: INTERNAL,
+      }
+    - {
+        name: marketing_consent,
+        type: enum,
+        nullable: false,
+        values: [Y, N],
+        classification: INTERNAL,
+      }
+    - {
+        name: updated_at,
+        type: timestamp,
+        nullable: false,
+        format: "YYYY-MM-DD HH:MM:SS",
+      }
+    - {
+        name: loyalty_tier,
+        type: string,
+        nullable: true,
+        classification: INTERNAL,
+        optional: true,
+        note: "additive drift — flows through automatically when present",
+      }
+  additive_changes: allowed
+  breaking_changes:
+    - {
+        column_removed:
+          [customer_id, region, segment, marketing_consent, updated_at],
+      }
+dq_rules:
+  - {
+      name: uniqueness,
+      rule: "one current version per customer_token (SCD2); exactly one is_current=true",
+      severity: fail,
+    }
+  - {
+      name: not_null,
+      rule: "customer_id, region, segment, marketing_consent, updated_at not null",
+      severity: fail,
+    }
+  - {
+      name: ranges,
+      rule: "region/segment/marketing_consent in enum",
+      severity: fail,
+    }
+  - {
+      name: consent,
+      rule: "marts.marketing_audience contains only marketing_consent = Y at run time",
+      severity: fail,
+    }
+  - {
+      name: pii_guard,
+      rule: "curated and marts contain no raw PII columns (name, email, phone, address, customer_id)",
+      severity: fail,
+    }
+chaos:
+  - "~0.5% of customers change region or marketing_consent per day (consent_change_rate)"
+  - "~2% of customers absent from the snapshot (appear in orders before the snapshot → inferred members)"
+  - "additive drift on demand: new optional column loyalty_tier (ADDITIVE_DRIFT=true)"

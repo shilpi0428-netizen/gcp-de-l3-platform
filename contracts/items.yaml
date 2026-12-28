@@ -1,0 +1,50 @@
+# Data contract — order items (source: file-generator, CSV)
+# Enforced by: spark/transform_job.py schema gate (breaking column check) and
+# validation/quarantine.
+name: items
+version: 1.0.0
+description: >
+  Daily CSV of order lines. Files arrive up to 6 hours late, corrected files
+  for D-1..D-7 re-send the day with changed quantity/price, and items can
+  exist for orders the API has not returned yet. ~0.05% malformed rows are
+  quarantined with reason codes.
+owner: data-platform-team@example.com
+classification: INTERNAL
+refresh:
+  frequency: daily
+  schedule: "0 2 * * *"
+  cut_off: "02:00 UTC"
+  late_policy: "up to +6h (by 12:00 UTC); day marked PROVISIONAL until the file arrives"
+source:
+  kind: file_drop
+  service: file-generator
+  path: "gs://{landing_bucket}/landing/items/items_{date}.csv"
+  marker: "items_{date}.csv._SUCCESS (JSON: row_count + sha256 checksum)"
+  atomic_write: true
+schema:
+  type: csv
+  header: [order_id, item_id, product_id, quantity, unit_price, updated_at]
+  primary_key: [order_id, item_id]
+  fields:
+    - {name: order_id, type: string, nullable: false, classification: INTERNAL}
+    - {name: item_id, type: string, nullable: false, classification: INTERNAL}
+    - {name: product_id, type: string, nullable: false, classification: INTERNAL}
+    - {name: quantity, type: integer, nullable: false, min: 1}
+    - {name: unit_price, type: decimal(18,2), nullable: false, min: 0}
+    - {name: updated_at, type: timestamp, nullable: false, format: "YYYY-MM-DD HH:MM:SS"}
+  breaking_changes:
+    - {column: price, replaces: unit_price, rule: "the header must not contain 'price' — unit_price is the contract column; a rename is blocked before processing"}
+    - {column_removed: [order_id, item_id, product_id, quantity, unit_price, updated_at]}
+  additive_changes: allowed
+dq_rules:
+  - {name: uniqueness, rule: "one row per (order_id, item_id) after dedupe on latest updated_at", severity: fail}
+  - {name: not_null, rule: "all six columns present and non-null", severity: fail}
+  - {name: ranges, rule: "quantity > 0; unit_price >= 0; line_total = quantity * unit_price", severity: fail}
+  - {name: referential_integrity, rule: "product_id exists in dim_product OR item is order_pending within grace", severity: alert}
+  - {name: malformed_threshold, rule: "> 5% bad rows fails the run and publishes nothing", severity: fail}
+  - {name: volume, rule: "row count within 50% of trailing 7-day average", severity: alert}
+chaos:
+  - "late files up to 6h (late_file_probability 0.30, late_max_hours 6)"
+  - "corrected D-1..D-7 files (corrected_file_probability 0.30) changing quantity/price and updated_at"
+  - "~0.05% malformed rows (bad numbers, broken quoting, missing columns)"
+  - "breaking drift on demand: header unit_price renamed to price (BREAKING_DRIFT=true)"

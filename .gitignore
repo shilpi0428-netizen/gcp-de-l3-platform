@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Env / secrets
+.env
+.env.*
+*.tfvars
+!*.tfvars.example
+!terraform.tfvars.example
+*.pem
+*.key
+service-account*.json
+credentials*.json
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/.terraform.lock.hcl
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/tfplan
+infra/terraform/.tfplan
+infra/terraform/crash.log
+
+# Local scratch / test output
+.local/
+tmp/
+*.tmp
+.DS_Store
+.spark/
+spark-warehouse/
+derby.log
+metastore_db/
+
+# IDE
+.vscode/
+.idea/

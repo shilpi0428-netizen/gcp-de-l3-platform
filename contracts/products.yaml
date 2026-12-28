@@ -1,0 +1,75 @@
+# Data contract — products (source: file-generator, CSV full snapshot, weekly)
+# Enforced by: spark/transform_job.py schema gate + validation.
+name: products
+version: 1.0.0
+description: >
+  Weekly product catalog (Sunday) with price and category changes. Products
+  can be sold before they appear in the catalog (inferred members, fixed up
+  when the catalog snapshot arrives).
+owner: data-platform-team@example.com
+classification: INTERNAL
+refresh:
+  frequency: weekly
+  schedule: "0 4 * * 0"
+  cut_off: "04:00 UTC Sunday"
+source:
+  kind: file_drop
+  service: file-generator
+  path: "gs://{landing_bucket}/landing/products/products_{date}.csv"
+  marker: "products_{date}.csv._SUCCESS"
+  atomic_write: true
+schema:
+  type: csv
+  header: [product_id, product_name, category, list_price, updated_at]
+  primary_key: [product_id]
+  fields:
+    - {
+        name: product_id,
+        type: string,
+        nullable: false,
+        classification: INTERNAL,
+      }
+    - {
+        name: product_name,
+        type: string,
+        nullable: true,
+        classification: INTERNAL,
+      }
+    - { name: category, type: string, nullable: true, classification: INTERNAL }
+    - {
+        name: list_price,
+        type: decimal(18,
+        2),
+        nullable: false,
+        min: 0,
+        classification: INTERNAL,
+      }
+    - {
+        name: updated_at,
+        type: timestamp,
+        nullable: false,
+        format: "YYYY-MM-DD HH:MM:SS",
+      }
+  additive_changes: allowed
+  breaking_changes:
+    - { column_removed: [product_id, list_price, updated_at] }
+dq_rules:
+  - {
+      name: uniqueness,
+      rule: "one current version per product_id (SCD2)",
+      severity: fail,
+    }
+  - {
+      name: not_null,
+      rule: "product_id, list_price, updated_at not null",
+      severity: fail,
+    }
+  - { name: ranges, rule: "list_price >= 0", severity: fail }
+  - {
+      name: referential_integrity,
+      rule: "product_id on items resolves to dim_product (inferred member allowed until catalog arrives)",
+      severity: alert,
+    }
+chaos:
+  - "weekly cadence only (Sunday); price/category changes ~1% per snapshot"
+  - "products sold before the catalog arrives (inferred member, fixed up on arrival)"

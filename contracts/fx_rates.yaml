@@ -1,0 +1,50 @@
+# Data contract — FX rates (source: file-generator, JSON, daily)
+# Enforced by: spark/transform_job.py + reconciliation (fx_missing guard).
+name: fx_rates
+version: 1.0.0
+description: >
+  Daily FX rates to USD per currency. Occasionally missing for a day — a
+  missing rate must NEVER silently produce wrong USD revenue: orders on that
+  date are classified fx_missing and usd_* totals are NULL.
+owner: data-platform-team@example.com
+classification: INTERNAL
+refresh:
+  frequency: daily
+  schedule: "0 1 * * *"
+  cut_off: "01:00 UTC"
+source:
+  kind: file_drop
+  service: file-generator
+  path: "gs://{landing_bucket}/landing/fx/fx_{date}.json"
+  marker: "none (single JSON object, atomic write)"
+schema:
+  type: json
+  primary_key: [rate_date, currency]
+  fields:
+    - { name: base, type: string, nullable: false, value: USD }
+    - { name: date, type: date, nullable: false, format: YYYY-MM-DD }
+    - {
+        name: rates,
+        type: "map<string,decimal(18,8)>",
+        nullable: false,
+        keys: [USD, EUR, GBP, INR],
+      }
+dq_rules:
+  - {
+      name: not_null,
+      rule: "base='USD', date present, rates contains USD/EUR/GBP/INR",
+      severity: fail,
+    }
+  - { name: ranges, rule: "rate_to_usd > 0; USD rate = 1.0", severity: fail }
+  - {
+      name: fx_guard,
+      rule: "no order has a USD total when its FX rate is missing",
+      severity: alert,
+    }
+  - {
+      name: freshness,
+      rule: "latest rate_date within 26 hours",
+      severity: alert,
+    }
+chaos:
+  - "~10% of days missing the file (fx_missing_probability 0.10)"
