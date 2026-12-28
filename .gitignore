@@ -40,3 +40,4 @@ metastore_db/
 # IDE
 .vscode/
 .idea/
+.pytest_reports/

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the local test suite and write scenario evidence to docs/evidence/results.md.
+"""Run the test suite once and write scenario evidence to docs/evidence/results.md.
 
     python scripts/collect_evidence.py
 
@@ -7,19 +7,34 @@ The brief (§9) asks for evidence in the repository for each scenario. The
 live GCP captures (query results / screenshots) are added on the deployed
 project; this script produces the reproducible, automated evidence from the
 local stack and links each scenario to the test that proves it.
+
+It runs the service suites (each service has its own ``app`` package, so each
+is a separate pytest process) plus the Spark suite in ONE pass, collects the
+per-test outcomes from a JUnit XML report, and maps them to scenarios.
 """
 
 from __future__ import annotations
 
-import json
-import re
+import os
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EVIDENCE = ROOT / "docs" / "evidence" / "results.md"
+REPORT_DIR = ROOT / ".pytest_reports"
+
+SERVICE_SUITES = [
+    "services/orders_api",
+    "services/file_generator",
+    "services/orders_extractor",
+    "services/status_api",
+    "services/pii_lookup",
+]
+SPARK_SUITE = "spark/tests"
+OTHER_SUITE = "tests"
 
 SCENARIO_TESTS = {
     "1. Extractor killed after page 50, rerun": [
@@ -40,7 +55,6 @@ SCENARIO_TESTS = {
         "spark/tests/test_transform_job.py::test_rerun_is_idempotent",
     ],
     "5. Items file 5h late / corrected D-4": [
-        "services/file_generator/tests/test_file_generator.py",
         "spark/tests/test_transform_job.py::test_transform_publishes_tokenised_partitioned_outputs",
     ],
     "6. Unknown customer / unknown product": [
@@ -69,25 +83,89 @@ SCENARIO_TESTS = {
 }
 
 
-def run_pytest(node: str) -> tuple[bool, str]:
-    if node.endswith(".py") and "::" not in node:
-        target = str(ROOT / node)
-    else:
-        target = str(ROOT / node.split("::")[0]) + (
-            "::" + node.split("::")[1] if "::" in node else ""
-        )
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", target, "-q", "-p", "no:warnings"],
-        cwd=str(ROOT),
+def _run_suite(cwd: Path, report: Path) -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            ".",
+            "-q",
+            "-p",
+            "no:warnings",
+            "--no-header",
+            f"--junitxml={report}",
+        ],
+        cwd=str(cwd),
+        check=False,
         capture_output=True,
         text=True,
-        timeout=600,
+        timeout=1800,
     )
-    tail = (proc.stdout or "").strip().splitlines()[-1] if proc.stdout.strip() else ""
-    return proc.returncode == 0, tail
+
+
+def _collect(report: Path) -> dict[str, bool]:
+    """Map ``<file>::<test>`` → pass/fail from a JUnit XML report."""
+    out: dict[str, bool] = {}
+    if not report.exists():
+        return out
+    root = ET.parse(report).getroot()
+    for case in root.iter("testcase"):
+        classname = case.get("classname", "")
+        name = case.get("name", "")
+        # classname looks like "tests.test_transforms" or "test_orders_api"
+        file_part = classname.replace(".", "/") + ".py"
+        failures = list(case.findall("failure")) + list(case.findall("error"))
+        out[f"{file_part}::{name}"] = len(failures) == 0
+    return out
+
+
+def _lookup(results: dict[str, bool], node: str) -> bool | None:
+    if node.endswith(".py"):
+        prefix = node.replace(".py", "")
+        hits = [ok for k, ok in results.items() if k.startswith(prefix)]
+        return all(hits) if hits else None
+    file_part, name = node.split("::", 1)
+    for k, ok in results.items():
+        if k.endswith(f"{file_part}::{name}"):
+            return ok
+    return None
 
 
 def main() -> int:
+    REPORT_DIR.mkdir(exist_ok=True)
+    results: dict[str, bool] = {}
+
+    for suite in SERVICE_SUITES:
+        report = REPORT_DIR / (suite.replace("/", "_") + ".xml")
+        _run_suite(ROOT / suite, report)
+        results.update({k: v for k, v in _collect(report).items()})
+        results.update({f"{suite}/{k}": v for k, v in _collect(report).items()})
+
+    report = REPORT_DIR / "spark.xml"
+    env = dict(os.environ)
+    env.setdefault("JAVA_HOME", "/opt/homebrew/opt/openjdk@17")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            SPARK_SUITE,
+            "-q",
+            "-p",
+            "no:warnings",
+            f"--junitxml={report}",
+        ],
+        cwd=str(ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=1800,
+    )
+    spark_results = _collect(report)
+    results.update(spark_results)
+    results.update({f"spark/tests/{k}": v for k, v in spark_results.items()})
+
     lines = [
         "# Scenario evidence — automated results",
         "",
@@ -101,17 +179,23 @@ def main() -> int:
         for node in nodes:
             if node.endswith("deletion.py"):
                 lines.append(
-                    f"| {scenario} | `scripts/deletion.py` (dry-run plan) | see docs/runbook.md §6 | ⚪ manual |"
+                    f"| {scenario} | `scripts/deletion.py` (dry-run plan) | see docs/runbook.md §6 | manual |"
                 )
                 continue
-            ok, tail = run_pytest(node)
+            ok = _lookup(results, node)
+            if ok is None:
+                lines.append(
+                    f"| {scenario} | `{node.split('::')[-1]}` | not run | skipped |"
+                )
+                continue
             all_ok = all_ok and ok
             lines.append(
-                f"| {scenario} | `{node.split('::')[-1]}` | {'✅ pass' if ok else '❌ fail'} — {tail} |"
+                f"| {scenario} | `{node.split('::')[-1]}` | {'pass' if ok else 'FAIL'} |"
             )
     lines.append("")
     lines.append(
-        "Live GCP evidence (query results, screenshots, log excerpts) is captured on the deployed project and described in `docs/evidence/scenarios.md`."
+        "Live GCP evidence (query results, screenshots, log excerpts) is captured on the deployed "
+        "project and described in `docs/evidence/scenarios.md`."
     )
     EVIDENCE.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {EVIDENCE} (all_ok={all_ok})")

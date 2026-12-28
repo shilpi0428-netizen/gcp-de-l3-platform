@@ -81,6 +81,10 @@ build_push status-api        "${ROOT}/services/status_api"        "${ROOT}/servi
 build_push pii-lookup        "${ROOT}/services/pii_lookup"        "${ROOT}/services/pii_lookup/Dockerfile"
 build_push bq-loader         "${ROOT}"                            "${ROOT}/scripts/Dockerfile.bq_loader"
 
+# 4b. BigQuery column descriptions + labels (DDL itself is applied by Terraform)
+echo "==> [4b/7] Apply BigQuery descriptions"
+"${ROOT}/scripts/apply_sql.sh" "${PROJECT_ID}" || echo "    (descriptions step failed — apply later with scripts/apply_sql.sh)"
+
 # 5. Secrets (only if not already set)
 echo "==> [5/7] Secrets"
 TOKEN_SECRET="${NAME_PREFIX}-orders-api-token"
