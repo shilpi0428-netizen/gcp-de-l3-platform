@@ -38,6 +38,8 @@ resource "google_data_catalog_taxonomy" "pii_taxonomy" {
   display_name           = "${var.name_prefix}-data-classification"
   description            = "Data classification taxonomy for column-level security."
   activated_policy_types = ["FINE_GRAINED_ACCESS_CONTROL"]
+
+  depends_on = [google_project_service.apis]
 }
 
 resource "google_data_catalog_policy_tag" "pii" {
@@ -58,10 +60,10 @@ resource "google_data_catalog_policy_tag" "pii_contact" {
 
 resource "google_data_catalog_policy_tag_iam_member" "pii_support_reader" {
   provider = google-beta
-  for_each = {
+  for_each = var.support_group != "" ? {
     for tag in [google_data_catalog_policy_tag.pii, google_data_catalog_policy_tag.pii_contact] :
     tag.display_name => tag.id
-  }
+  } : {}
   policy_tag = each.value
   role       = "roles/datacatalog.categoryFineGrainedReader"
   member     = "group:${var.support_group}"
@@ -69,13 +71,13 @@ resource "google_data_catalog_policy_tag_iam_member" "pii_support_reader" {
 
 resource "google_data_catalog_policy_tag_iam_member" "pii_privacy_legal" {
   provider = google-beta
-  for_each = {
+  for_each = var.privacy_legal_user != "" ? {
     for tag in [google_data_catalog_policy_tag.pii, google_data_catalog_policy_tag.pii_contact] :
     tag.display_name => tag.id
-  }
+  } : {}
   policy_tag = each.value
   role       = "roles/datacatalog.categoryFineGrainedReader"
-  member     = "user:privacy-legal@example.com"
+  member     = "user:${var.privacy_legal_user}"
 }
 
 resource "google_data_catalog_policy_tag_iam_member" "pii_lookup_service" {

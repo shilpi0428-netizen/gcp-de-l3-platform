@@ -46,7 +46,7 @@ class JsonLogFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for attr in ("dataset", "date", "status"):
+        for attr in ("dataset", "date", "status", "event", "freshness_seconds"):
             value = getattr(record, attr, None)
             if value is not None:
                 payload[attr] = value
@@ -216,7 +216,13 @@ def create_app(repository: Callable[[], StatusRepository] | None = None) -> Fast
         response = build_status(row, name, date, sla[name])
         log.info(
             "status_lookup",
-            extra={"dataset": name, "date": date, "status": response.status},
+            extra={
+                "dataset": name,
+                "date": date,
+                "status": response.status,
+                "event": "dataset_freshness",
+                "freshness_seconds": response.freshness_seconds,
+            },
         )
         return response
 
@@ -227,7 +233,7 @@ def create_app(repository: Callable[[], StatusRepository] | None = None) -> Fast
         row = repo_factory().latest_partition(name)
         sla_seconds = int(sla[name] * 3600)
         if row is None:
-            return DatasetFreshnessResponse(
+            response = DatasetFreshnessResponse(
                 name=name,
                 partition_date=None,
                 status=None,
@@ -246,6 +252,17 @@ def create_app(repository: Callable[[], StatusRepository] | None = None) -> Fast
             freshness_sla_seconds=sla_seconds,
             freshness_ok=(age is not None and age <= sla_seconds),
         )
+        log.info(
+            "freshness_lookup",
+            extra={
+                "dataset": name,
+                "date": str(response.partition_date),
+                "status": response.status,
+                "event": "dataset_freshness",
+                "freshness_seconds": response.freshness_seconds,
+            },
+        )
+        return response
 
     return app
 

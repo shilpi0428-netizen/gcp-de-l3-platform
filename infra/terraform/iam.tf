@@ -215,7 +215,7 @@ resource "google_project_iam_member" "pii_lookup_job_user" {
 
 # Only the support group may invoke pii-lookup — IAM, not an API key.
 resource "google_cloud_run_v2_service_iam_member" "support_invokes_pii_lookup" {
-  count    = var.create_cloud_run_services ? 1 : 0
+  count    = var.create_cloud_run_services && var.support_group != "" ? 1 : 0
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.pii_lookup[0].name
@@ -314,16 +314,19 @@ resource "google_project_iam_member" "deletion_job_user" {
 # ------------------------------------------------------- human personas -------
 # Analysts: read marts (no PII vault, no curated PII, no pii-lookup).
 resource "google_bigquery_dataset_iam_member" "analyst_marts_reader" {
+  count      = var.analyst_group != "" ? 1 : 0
   dataset_id = google_bigquery_dataset.dataset["marts"].dataset_id
   role       = "roles/bigquery.dataViewer"
   member     = local.group_analysts
 }
 resource "google_bigquery_dataset_iam_member" "analyst_curated_reader" {
+  count      = var.analyst_group != "" ? 1 : 0
   dataset_id = google_bigquery_dataset.dataset["curated"].dataset_id
   role       = "roles/bigquery.dataViewer"
   member     = local.group_analysts
 }
 resource "google_project_iam_member" "analyst_job_user" {
+  count   = var.analyst_group != "" ? 1 : 0
   project = var.project_id
   role    = "roles/bigquery.jobUser"
   member  = local.group_analysts
@@ -332,6 +335,7 @@ resource "google_project_iam_member" "analyst_job_user" {
 # Support: pii-lookup invoker only (granted above) + no direct vault reader.
 # Engineers: can view platform resources but not PII columns.
 resource "google_project_iam_member" "engineer_viewer" {
+  count   = var.engineer_group != "" ? 1 : 0
   project = var.project_id
   role    = "roles/viewer"
   member  = local.group_engineers

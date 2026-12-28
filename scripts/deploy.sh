@@ -59,6 +59,7 @@ terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
   -var="create_cloud_run_services=false" \
+  -var="enable_monitoring_alerts=false" \
   ${TERRAFORM_EXTRA_VARS:-}
 
 # 4. Build + push images (Cloud Build; no local Docker needed)
@@ -92,6 +93,7 @@ terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
   -var="create_cloud_run_services=true" \
+  -var="enable_monitoring_alerts=true" \
   ${TERRAFORM_EXTRA_VARS:-}
 
 # 6. Secrets (replace Terraform placeholders, but do not rotate real secrets)

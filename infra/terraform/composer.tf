@@ -24,7 +24,7 @@ resource "google_composer_environment" "airflow" {
       }
     }
     software_config {
-      image_version = "composer-3-airflow-2.10.5-build.1"
+      image_version = "composer-3-airflow-2.11.1"
       pypi_packages = {}
       env_variables = {
         GCP_PROJECT_ID    = var.project_id

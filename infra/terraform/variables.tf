@@ -55,19 +55,31 @@ variable "alert_webhook_url" {
 variable "analyst_group" {
   description = "Group granted read on marts (no PII vault access)."
   type        = string
-  default     = "analysts@example.com"
+  default     = ""
 }
 
 variable "support_group" {
   description = "Group allowed to call pii-lookup (run.invoker + pii_vault read)."
   type        = string
-  default     = "support@example.com"
+  default     = ""
 }
 
 variable "engineer_group" {
   description = "Group for platform engineers (deploy/ops roles)."
   type        = string
-  default     = "data-platform-engineers@example.com"
+  default     = ""
+}
+
+variable "privacy_legal_user" {
+  description = "Optional privacy/legal user granted fine-grained PII access."
+  type        = string
+  default     = ""
+}
+
+variable "enable_monitoring_alerts" {
+  description = "Create monitoring alert policies after log metrics have propagated."
+  type        = bool
+  default     = false
 }
 
 variable "enable_composer" {
