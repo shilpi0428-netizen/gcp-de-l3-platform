@@ -44,19 +44,19 @@ CREATE OR REPLACE TABLE `${project}.marts.revenue_region_pit_vs_current` PARTITI
     FROM enriched
     GROUP BY month, pit_region
   ),
-  current AS (
+  current_agg AS (
     SELECT month,
       current_region AS region_code,
       SUM(revenue_usd) AS revenue_current_region_usd
     FROM enriched
     GROUP BY month, current_region
   )
-SELECT COALESCE(pit.month, current.month) AS month,
-  COALESCE(pit.region_code, current.region_code) AS region_code,
+SELECT COALESCE(pit.month, current_agg.month) AS month,
+  COALESCE(pit.region_code, current_agg.region_code) AS region_code,
   CAST(COALESCE(pit.revenue_pit_usd, 0) AS NUMERIC) AS revenue_pit_usd,
-  CAST(COALESCE(current.revenue_current_region_usd, 0) AS NUMERIC)
+  CAST(COALESCE(current_agg.revenue_current_region_usd, 0) AS NUMERIC)
     AS revenue_current_region_usd
 FROM pit
-FULL OUTER JOIN current
-  ON pit.month = current.month
- AND pit.region_code = current.region_code;
+FULL OUTER JOIN current_agg
+  ON pit.month = current_agg.month
+ AND pit.region_code = current_agg.region_code;

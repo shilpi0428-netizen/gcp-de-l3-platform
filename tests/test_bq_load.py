@@ -64,7 +64,7 @@ def test_load_runs_merges_dq_marts_and_sets_final_status():
     assert result.marts == ["01.sql"]
     # final merge is the partition status
     last_sql, last_params = gw.calls[-1]
-    assert "ops.partition_status" in last_sql
+    assert "ops_audit.partition_status" in last_sql
     assert last_params["status"] == "FINAL"
     assert last_params["dq_status"] == "PASS"
 
