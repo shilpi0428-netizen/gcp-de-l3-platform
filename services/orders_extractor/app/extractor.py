@@ -24,7 +24,7 @@ from typing import Any
 import httpx
 
 from .config import ExtractorConfig, fmt_ts, logical_window
-from .gcs import GcsObjectStore, LocalObjectStore, ObjectStore
+from .gcs import GcsObjectStore, GcsTokenBucket, LocalObjectStore, ObjectStore
 from .resilience import RetryPolicy, RetryableError, TokenBucket, call_with_retry
 
 log = logging.getLogger("orders-extractor")
@@ -195,8 +195,25 @@ class OrdersExtractor:
             rng=self._rng,
         )
         client = self._client_or_default()
+        token = self._resolve_token()
+        if isinstance(self.state_store, LocalObjectStore):
+            self._bucket = TokenBucket(
+                rate=self.cfg.client_rate_limit_rps,
+                capacity=max(1.0, self.cfg.client_rate_limit_rps),
+                sleep=self._sleep,
+            )
+        else:
+            token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+            self._bucket = GcsTokenBucket(
+                project_id=self.cfg.project_id,
+                bucket_name=self.cfg.state_bucket,
+                key=token_key,
+                rate=self.cfg.client_rate_limit_rps,
+                capacity=max(1.0, self.cfg.client_rate_limit_rps),
+                sleep=self._sleep,
+            )
         headers = {
-            "Authorization": f"Bearer {self._resolve_token()}",
+            "Authorization": f"Bearer {token}",
             "X-Correlation-Id": run_id,
         }
 

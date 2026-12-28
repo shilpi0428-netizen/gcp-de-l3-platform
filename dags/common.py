@@ -262,6 +262,7 @@ def gcs_file_sensor(
         timeout=timeout_hours * 3600,
         soft_fail=soft_fail,
         retries=0,  # the cut-off is enforced by the timeout; retry is a new schedule
+        execution_timeout=timedelta(hours=timeout_hours + 1),
     )
 
 

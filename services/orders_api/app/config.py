@@ -64,6 +64,9 @@ class Settings:
     mutation_batch_size: int = field(
         default_factory=lambda: _int("MUTATION_BATCH_SIZE", 25)
     )
+    create_batch_size: int = field(
+        default_factory=lambda: _int("CREATE_BATCH_SIZE", 25)
+    )
     chaos: ChaosConfig = field(
         default_factory=lambda: ChaosConfig(
             enabled=_bool("CHAOS_ENABLED", True),

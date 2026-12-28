@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import time
+from dataclasses import dataclass
+from typing import Callable
 from typing import Protocol
 
 
@@ -41,6 +44,61 @@ class GcsObjectStore:
 
     def delete(self, key: str) -> None:
         self._bucket.blob(key).delete()
+
+
+@dataclass
+class GcsTokenBucket:
+    """Cross-process token bucket backed by a GCS object with CAS writes."""
+
+    project_id: str
+    bucket_name: str
+    key: str
+    rate: float
+    capacity: float = 4.5
+    clock: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+
+    def __post_init__(self) -> None:
+        from google.cloud import storage
+
+        self._client = storage.Client(project=self.project_id)
+        self._bucket = self._client.bucket(self.bucket_name)
+        self._blob = self._bucket.blob(
+            f"rate-limit/orders-api-{self.key}.json"
+        )
+
+    def acquire(self) -> None:
+        from google.api_core.exceptions import Conflict, NotFound, PreconditionFailed
+
+        while True:
+            generation = 0
+            state = {"tokens": self.capacity, "last": self.clock()}
+            try:
+                self._blob.reload()
+                generation = self._blob.generation
+                state = json.loads(self._blob.download_as_text())
+            except NotFound:
+                pass
+
+            now = self.clock()
+            elapsed = max(0.0, now - float(state.get("last", now)))
+            tokens = min(
+                self.capacity,
+                float(state.get("tokens", self.capacity)) + elapsed * self.rate,
+            )
+            if tokens >= 1.0:
+                state = {"tokens": tokens - 1.0, "last": now}
+                try:
+                    self._blob.upload_from_string(
+                        json.dumps(state, sort_keys=True),
+                        if_generation_match=generation,
+                    )
+                    return
+                except (Conflict, PreconditionFailed):
+                    continue
+
+            wait = (1.0 - tokens) / self.rate
+            self.sleep(max(0.01, wait))
 
 
 class LocalObjectStore:

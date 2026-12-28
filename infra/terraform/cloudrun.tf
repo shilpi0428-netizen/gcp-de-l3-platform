@@ -44,8 +44,12 @@ resource "google_cloud_run_v2_service" "orders_api" {
       ports { container_port = 8080 }
 
       env {
-        name  = "ORDERS_API_TOKEN_SECRET"
+        name  = "ORDERS_API_SECRET"
         value = google_secret_manager_secret.orders_api_token.secret_id
+      }
+      env {
+        name  = "ORDERS_DATASET_BUCKET"
+        value = local.raw_bucket
       }
       env {
         name  = "PROJECT_ID"
@@ -74,6 +78,12 @@ resource "google_cloud_run_v2_service" "orders_api" {
       env {
         name  = "SEED_DAYS"
         value = tostring(var.orders_api_dataset_days)
+      }
+      resources {
+        limits = {
+          cpu    = "2"
+          memory = "4Gi"
+        }
       }
     }
     scaling {
@@ -256,9 +266,45 @@ resource "google_cloud_run_v2_job" "bq_loader" {
           name  = "PROJECT_ID"
           value = var.project_id
         }
+
         env {
           name  = "PROCESSED_ROOT"
           value = "gs://${local.processed_bucket}/processed"
+        }
+      }
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+# ---------------------------------------------------------------- deletion-worker ---
+resource "google_cloud_run_v2_job" "deletion_worker" {
+  count    = var.create_cloud_run_services ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = "${var.name_prefix}-deletion-worker"
+
+  template {
+    template {
+      service_account = local.sa_deletion
+      max_retries     = 1
+      timeout         = "3600s"
+      containers {
+        image   = local.images.bq_loader
+        command = ["python"]
+        args    = ["scripts/deletion.py"]
+        env {
+          name  = "PROJECT_ID"
+          value = var.project_id
+        }
+        env {
+          name  = "NAME_PREFIX"
+          value = var.name_prefix
+        }
+        env {
+          name  = "ENVIRONMENT"
+          value = var.environment
         }
       }
     }

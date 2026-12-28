@@ -78,6 +78,75 @@ resource "google_data_catalog_policy_tag_iam_member" "pii_privacy_legal" {
   member     = "user:privacy-legal@example.com"
 }
 
+resource "google_data_catalog_policy_tag_iam_member" "pii_lookup_service" {
+  provider = google-beta
+  for_each = {
+    for tag in [google_data_catalog_policy_tag.pii, google_data_catalog_policy_tag.pii_contact] :
+    tag.display_name => tag.id
+  }
+  policy_tag = each.value
+  role       = "roles/datacatalog.categoryFineGrainedReader"
+  member     = "serviceAccount:${local.sa_pii_lookup}"
+}
+
+# Create the PII vault table with policy tags attached in the schema. The
+# DDL job below applies descriptions and is ordered after this table.
+resource "google_bigquery_table" "pii_vault" {
+  project             = var.project_id
+  dataset_id          = google_bigquery_dataset.dataset["pii_vault"].dataset_id
+  table_id            = "customer_pii"
+  deletion_protection = false
+  clustering          = ["customer_id"]
+
+  schema = jsonencode([
+    {
+      name       = "customer_id"
+      type       = "STRING"
+      mode       = "REQUIRED"
+      policyTags = { names = [google_data_catalog_policy_tag.pii.name] }
+    },
+    {
+      name = "customer_token"
+      type = "STRING"
+      mode = "REQUIRED"
+    },
+    {
+      name       = "name"
+      type       = "STRING"
+      mode       = "NULLABLE"
+      policyTags = { names = [google_data_catalog_policy_tag.pii_contact.name] }
+    },
+    {
+      name       = "email"
+      type       = "STRING"
+      mode       = "NULLABLE"
+      policyTags = { names = [google_data_catalog_policy_tag.pii_contact.name] }
+    },
+    {
+      name       = "phone"
+      type       = "STRING"
+      mode       = "NULLABLE"
+      policyTags = { names = [google_data_catalog_policy_tag.pii_contact.name] }
+    },
+    {
+      name       = "address"
+      type       = "STRING"
+      mode       = "NULLABLE"
+      policyTags = { names = [google_data_catalog_policy_tag.pii_contact.name] }
+    },
+    { name = "region", type = "STRING", mode = "NULLABLE" },
+    { name = "updated_at", type = "TIMESTAMP", mode = "NULLABLE" },
+    { name = "loaded_at", type = "TIMESTAMP", mode = "NULLABLE" },
+    { name = "run_id", type = "STRING", mode = "NULLABLE" },
+    { name = "deleted_at", type = "TIMESTAMP", mode = "NULLABLE" }
+  ])
+
+  depends_on = [
+    google_data_catalog_policy_tag.pii,
+    google_data_catalog_policy_tag.pii_contact,
+  ]
+}
+
 # -----------------------------------------------------------------------------
 # Table-level column descriptions + policy tags via BigQuery (google_bigquery_job
 # loads sql/bigquery/01_datasets_and_tables.sql). Descriptions live in a
@@ -99,5 +168,8 @@ resource "google_bigquery_job" "ddl" {
     write_disposition  = "WRITE_EMPTY"
   }
 
-  depends_on = [google_bigquery_dataset.dataset]
+  depends_on = [
+    google_bigquery_dataset.dataset,
+    google_bigquery_table.pii_vault,
+  ]
 }

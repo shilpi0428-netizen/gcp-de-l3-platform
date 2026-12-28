@@ -67,12 +67,12 @@ class ChaosEngine:
 
     def decide(self, token: str, page_token: str | None) -> ChaosDecision:
         cfg = self.cfg
-        if not cfg.enabled:
-            return ChaosDecision()
         sequence = page_token or "first"
-        # Hard per-token rate limit always applies when chaos is enabled.
+        # Hard per-token rate limit always applies.
         if not self.bucket_for(token).allow():
             return ChaosDecision(status=429, retry_after=cfg.retry_after_seconds)
+        if not cfg.enabled:
+            return ChaosDecision()
         if _unit_hash(cfg.seed, "429", sequence) < cfg.rate_limit_rate:
             return ChaosDecision(status=429, retry_after=cfg.retry_after_seconds)
         if _unit_hash(cfg.seed, "5xx", sequence) < cfg.server_error_rate:

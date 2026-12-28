@@ -27,7 +27,10 @@ What remains temporarily (recorded in the evidence record):
 from __future__ import annotations
 
 import argparse
+import csv
+import io
 import json
+import os
 import sys
 from datetime import datetime, timezone
 
@@ -77,7 +80,30 @@ def unlink_gcs(project: str, bucket_names: dict[str, str], customer_id: str) -> 
     from google.cloud import storage
 
     client = storage.Client(project=project)
-    touched: dict[str, int] = {"processed": 0, "quarantine": 0, "raw": 0}
+    touched: dict[str, int] = {
+        "landing": 0,
+        "processed": 0,
+        "quarantine": 0,
+        "raw": 0,
+    }
+
+    # landing customer snapshots: remove the deleted customer's row
+    landing_bucket = client.bucket(bucket_names["landing"])
+    for blob in landing_bucket.list_blobs(prefix="landing/customers/"):
+        if not blob.name.endswith(".csv"):
+            continue
+        text = blob.download_as_text()
+        reader = csv.DictReader(io.StringIO(text))
+        records = list(reader)
+        rows = [row for row in records if row.get("customer_id") != customer_id]
+        if len(rows) == len(records):
+            continue
+        out = io.StringIO()
+        writer = csv.DictWriter(out, fieldnames=reader.fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+        blob.upload_from_string(out.getvalue())
+        touched["landing"] += 1
 
     # processed/customer_pii (parquet is columnar — we rewrite objects with a
     # marker file listing the deleted customer so the next transform run drops
@@ -180,14 +206,19 @@ def run(
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Customer deletion across every layer")
     p.add_argument("--customer-id", required=True)
-    p.add_argument("--project", default="")
-    p.add_argument("--name-prefix", default="ecom-l3")
-    p.add_argument("--environment", default="dev")
+    p.add_argument("--project", default=os.environ.get("PROJECT_ID", ""))
+    p.add_argument(
+        "--name-prefix", default=os.environ.get("NAME_PREFIX", "ecom-l3")
+    )
+    p.add_argument(
+        "--environment", default=os.environ.get("ENVIRONMENT", "dev")
+    )
     p.add_argument("--execute", action="store_true")
     ns = p.parse_args(argv)
     project = ns.project or ""
     base = f"{ns.name_prefix}-{ns.environment}"
     buckets = {
+        "landing": f"{base}-landing-{project}",
         "processed": f"{base}-processed-{project}",
         "quarantine": f"{base}-quarantine-{project}",
         "raw": f"{base}-raw-{project}",

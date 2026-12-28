@@ -27,6 +27,7 @@ import logging
 import os
 import re
 import sys
+from decimal import Decimal
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -128,6 +129,8 @@ def _bq_type(value: Any) -> str:
         return "INT64"
     if isinstance(value, float):
         return "FLOAT64"
+    if isinstance(value, Decimal):
+        return "NUMERIC"
     if isinstance(value, date):
         return "DATE"
     return "STRING"
@@ -137,6 +140,30 @@ def _render(sql: str, project: str) -> str:
     """Replace `${project}` with the actual project id (not a query param —
     dataset identifiers cannot be parameters in BigQuery)."""
     return sql.replace("${project}", project)
+
+
+def _record_dq_failure(
+    gateway: Any, project: str, params: dict[str, Any], row: dict[str, Any]
+) -> None:
+    gateway.query(
+        f"""
+        INSERT INTO `{project}.ops.dq_results`
+          (run_date, run_id, dag_id, check_name, dataset, partition_date,
+           status, metric_value, threshold, details, checked_at)
+        VALUES (
+          @partition_date, @run_id, @pipeline_run, @check_name, @dataset,
+          @partition_date, 'FAIL', @metric_value, @threshold,
+          'pre-publish staging gate', CURRENT_TIMESTAMP()
+        )
+        """,
+        {
+            **params,
+            "check_name": row.get("check_name", "unknown"),
+            "dataset": row.get("dataset", "unknown"),
+            "metric_value": row.get("metric_value", 0),
+            "threshold": row.get("threshold", 0),
+        },
+    )
 
 
 # ------------------------------------------------------------------- loader --
@@ -168,6 +195,7 @@ def run_load(
     *,
     merges_sql: str | None = None,
     dq_sql: str | None = None,
+    staging_dq_sql: str | None = None,
     marts: dict[str, str] | None = None,
 ) -> LoadResult:
     """Execute the load sequence for one partition.
@@ -203,18 +231,40 @@ def run_load(
             table = f"{project}.{staged}"
             path = os.path.join(cfg.processed_root, processed_dataset)
             if os.path.isdir(path) or str(path).startswith("gs://"):
-                try:
-                    if "run_id" in _table_columns(staged):
-                        gateway.query(
-                            f"DELETE FROM `{table}` WHERE run_id = @run_id",
-                            {"run_id": cfg.run_id},
-                        )
-                    gateway.load_parquet(table, path)
-                    log.info("staged %s -> %s", path, staged)
-                except Exception:  # noqa: BLE001
-                    log.exception("staging load failed for %s", staged)
+                if "run_id" in _table_columns(staged):
+                    gateway.query(
+                        f"DELETE FROM `{table}` WHERE run_id = @run_id",
+                        {"run_id": cfg.run_id},
+                    )
+                gateway.load_parquet(table, path)
+                log.info("staged %s -> %s", path, staged)
 
-    # 2. MERGE statements (the statement index selects which ones apply)
+    # 2. Pre-publish DQ gates: validate staging before any curated/mart MERGE.
+    if cfg.processed_root:
+        staging_statements = split_statements(
+            staging_dq_sql
+            if staging_dq_sql is not None
+            else _read_sql("dq/dq_staging_gates.sql")
+        )
+        for stmt in staging_statements:
+            rows = gateway.query(_render(stmt, project), params)
+            for row in rows:
+                result.dq_failures.append(row.get("check_name", "unknown"))
+                if cfg.processed_root:
+                    _record_dq_failure(gateway, project, params, row)
+        if result.dq_failures:
+            result.status = "PROVISIONAL"
+            gateway.query(
+                _partition_status_sql(project),
+                {
+                    **params,
+                    "status": result.status,
+                    "dq_status": "FAIL",
+                },
+            )
+            return result
+
+    # 3. MERGE statements (the statement index selects which ones apply)
     statements = split_statements(
         merges_sql if merges_sql is not None else _read_sql("bigquery/02_merges.sql")
     )
@@ -226,7 +276,7 @@ def run_load(
         gateway.query(_render(stmt, project), params)
         result.merges.append(f"merge-{i}")
 
-    # 3. DQ gates — write results, collect failures
+    # 4. Post-MERGE DQ gates — collect failures
     if cfg.run_dq:
         dq_statements = split_statements(
             dq_sql if dq_sql is not None else _read_sql("dq/dq_gates.sql")
@@ -235,8 +285,10 @@ def run_load(
             rows = gateway.query(_render(stmt, project), params)
             if rows:
                 result.dq_failures.append(rows[0].get("check_name", "unknown"))
+                if cfg.processed_root:
+                    _record_dq_failure(gateway, project, params, rows[0])
 
-    # 4. rebuild marts for the window
+    # 5. rebuild marts for the window
     if cfg.run_marts:
         mart_sql = (
             marts
@@ -250,7 +302,7 @@ def run_load(
             gateway.query(_render(sql, project), params)
             result.marts.append(name)
 
-    # 5. partition status (PROVISIONAL / FINAL) — only promote to FINAL when
+    # 6. partition status (PROVISIONAL / FINAL) — only promote to FINAL when
     #    the DQ gates all passed
     if result.dq_failures:
         result.status = "PROVISIONAL"

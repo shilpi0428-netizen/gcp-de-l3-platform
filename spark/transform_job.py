@@ -59,6 +59,7 @@ from storage import (  # noqa: E402
     fx_json,
     items_csv,
     list_complete_orders_runs,
+    list_deletion_tombstones,
     marker_of,
     path_exists,
     processed_path,
@@ -265,6 +266,7 @@ def run_transform(
         extra={"run_id": run_id, "partition": anchor.isoformat(), "rows": cfg.lookback_days},
     )
     tok = tokeniser_udf(key)
+    deleted_customer_ids = list_deletion_tombstones(spark, cfg.processed_root)
 
     # 1. schema contract gate (before reading any data) ----------------------
     check_contract("items", _header_for(spark, lambda d: items_csv(cfg.landing_root, d), window_start, anchor))
@@ -335,6 +337,24 @@ def run_transform(
     customers_bad = _stack(cust_bad_all)
     products_raw = _stack(prod_frames)
     products_bad = _stack(prod_bad_all)
+
+    if deleted_customer_ids:
+        deleted_ids = F.array(*[F.lit(v) for v in deleted_customer_ids])
+        if orders_raw is not None:
+            deleted_orders = orders_raw.filter(
+                F.array_contains(deleted_ids, F.col("customer_id"))
+            ).select("order_id")
+            orders_raw = orders_raw.filter(
+                ~F.array_contains(deleted_ids, F.col("customer_id"))
+            )
+            if items_raw is not None:
+                items_raw = items_raw.join(
+                    deleted_orders, "order_id", "left_anti"
+                )
+        if customers_raw is not None:
+            customers_raw = customers_raw.filter(
+                ~F.array_contains(deleted_ids, F.col("customer_id"))
+            )
 
     # 4. bad-record threshold gate (publish nothing when exceeded) -----------
     q_counts: dict[str, int] = {}

@@ -89,8 +89,14 @@ class AppState:
         while not self._stop.wait(self.settings.mutation_interval_seconds):
             try:
                 changed = self.store.mutate_batch(self.settings.mutation_batch_size)
+                created = self.store.create_batch(self.settings.create_batch_size)
                 log.info(
-                    "background_mutation", extra={"run_id": "mutator", "rows": changed}
+                    "background_mutation",
+                    extra={
+                        "run_id": "mutator",
+                        "rows": changed,
+                        "created": created,
+                    },
                 )
             except Exception:  # pragma: no cover - defensive
                 log.exception("background_mutation_failed")

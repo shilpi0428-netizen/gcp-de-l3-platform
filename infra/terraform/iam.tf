@@ -60,6 +60,12 @@ resource "google_secret_manager_secret_iam_member" "orders_api_reads_token" {
   member    = "serviceAccount:${local.sa_orders_api}"
 }
 
+resource "google_storage_bucket_iam_member" "orders_api_reads_seed" {
+  bucket = local.raw_bucket
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${local.sa_orders_api}"
+}
+
 # ---------------------------------------------------------- file-generator --
 resource "google_storage_bucket_iam_member" "file_generator_writes_landing" {
   bucket = local.landing_bucket

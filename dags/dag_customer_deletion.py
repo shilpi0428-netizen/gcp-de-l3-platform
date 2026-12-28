@@ -32,8 +32,11 @@ from datetime import datetime, timedelta, timezone
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
+from airflow.providers.google.cloud.operators.cloud_run import (
+    CloudRunExecuteJobOperator,
+)
 
-from common import bigquery_insert, make_dag
+from common import make_dag, project_id, region
 
 dag = make_dag(
     dag_id="customer_deletion",
@@ -62,92 +65,24 @@ with dag:
         dag=dag,
     )
 
-    # 1. BigQuery curated + marts + vault (DML — the authoritative copy)
-    bq_delete = bigquery_insert(
-        task_id="bq_remove_customer_rows",
+    delete_customer = CloudRunExecuteJobOperator(
+        task_id="delete_customer_across_layers",
         dag=dag,
-        sql="""
-        -- Deletion across BigQuery layers.  customer_token links every curated
-        -- row; the vault row is keyed by customer_id.  Rows are hard-deleted
-        -- inside the query window; time travel (7 days) is the residual copy.
-        DECLARE target_customer STRING DEFAULT '{{ dag_run.conf.get("customer_id", "") }}';
-        DECLARE target_token STRING DEFAULT (
-          SELECT customer_token FROM `${project}.pii_vault.customer_pii`
-          WHERE customer_id = target_customer LIMIT 1
-        );
-
-        DELETE FROM `${project}.curated.order_items`
-        WHERE order_id IN (
-          SELECT order_id FROM `${project}.curated.orders`
-          WHERE customer_token = target_token
-        );
-        DELETE FROM `${project}.curated.orders` WHERE customer_token = target_token;
-        DELETE FROM `${project}.curated.order_reconciliation` WHERE customer_token = target_token;
-        DELETE FROM `${project}.curated.dim_customer` WHERE customer_token = target_token;
-        DELETE FROM `${project}.curated.dim_customer_inferred` WHERE customer_token = target_token;
-        DELETE FROM `${project}.marts.marketing_audience` WHERE customer_token = target_token;
-        DELETE FROM `${project}.marts.customer_order_counts_30d` WHERE customer_token = target_token;
-        DELETE FROM `${project}.marts.repeat_purchase_rate_30d`
-        WHERE TRUE;  -- recomputed at the next mart rebuild
-        DELETE FROM `${project}.pii_vault.customer_pii` WHERE customer_id = target_customer;
-        """,
+        project_id=project_id(),
+        region=region(),
+        job_name="{{ var.value.name_prefix }}-deletion-worker",
+        overrides={
+            "container_overrides": [
+                {
+                    "args": [
+                        "scripts/deletion.py",
+                        "--customer-id",
+                        "{{ dag_run.conf.get('customer_id', '') }}",
+                        "--execute",
+                    ]
+                }
+            ]
+        },
     )
 
-    # 2. GCS layers (raw, processed, quarantine) via a Cloud Run job or Cloud Function
-    gcs_delete = bigquery_insert(
-        task_id="record_gcs_cleanup_command",
-        dag=dag,
-        sql="""
-        -- The GCS cleanup is executed by scripts/deletion.py (same logic as
-        -- the Cloud Function) which rewrites the raw/processed/quarantine
-        -- objects that contain the customer.  This task records that the GCS
-        -- layer was included in the request and fingerprints it.
-        INSERT INTO `${project}.audit.deletion_requests`
-          (request_id, customer_id, requested_at, status, layers, evidence, requested_by)
-        SELECT
-          GENERATE_UUID(),
-          '{{ dag_run.conf.get("customer_id", "") }}',
-          CURRENT_TIMESTAMP(),
-          'REQUESTED',
-          '{"bq": "deleted", "gcs": "pending"}',
-          '{"requested_from": "airflow", "dag_run": "{{ run_id }}"}',
-          '{{ dag_run.conf.get("requested_by", "support@example.com") }}';
-        """,
-    )
-
-    # 3. Evidence record + status COMPLETED with what remains temporarily.
-    evidence = bigquery_insert(
-        task_id="write_evidence_record",
-        dag=dag,
-        sql="""
-        UPDATE `${project}.audit.deletion_requests`
-        SET status = 'COMPLETED',
-            completed_at = CURRENT_TIMESTAMP(),
-            layers = TO_JSON_STRING([
-              {"layer": "bigquery.curated", "rows_removed": "deleted"},
-              {"layer": "bigquery.marts", "rows_removed": "deleted"},
-              {"layer": "bigquery.pii_vault", "rows_removed": "deleted"},
-              {"layer": "gcs.processed", "rows_removed": "deleted"},
-              {"layer": "gcs.quarantine", "rows_removed": "deleted"},
-              {"layer": "gcs.raw", "rows_removed": "unlinked"}
-            ]),
-            evidence = TO_JSON_STRING({
-              "completed_at": CURRENT_TIMESTAMP(),
-              "residual_time_travel": {
-                "bigquery_time_travel_days": 7,
-                "gcs_object_versions": "previous generations until retention expiry (0 if versioning disabled)"
-              },
-              "note": "customer rows removed from curated, marts, vault; raw orders unlinked (customer id replaced) and raw bucket retention is 30 days"
-            })
-        WHERE customer_id = '{{ dag_run.conf.get("customer_id", "") }}'
-          AND status = 'REQUESTED'
-          AND request_id = (
-            SELECT request_id FROM `${project}.audit.deletion_requests`
-            WHERE customer_id = '{{ dag_run.conf.get("customer_id", "") }}'
-              AND status = 'REQUESTED'
-            ORDER BY requested_at DESC LIMIT 1
-          );
-        """,
-    )
-
-    capture >> bq_delete >> gcs_delete >> evidence
+    capture >> delete_customer

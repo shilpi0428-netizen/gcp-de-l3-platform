@@ -85,6 +85,22 @@ def test_dq_failure_blocks_final_and_forces_provisional():
     assert last_params["dq_status"] == "FAIL"
 
 
+def test_staging_dq_failure_blocks_merges_and_marts():
+    gw = FakeGateway(dq_rows={"uniqueness": [{"check_name": "uniqueness"}]})
+    result = bq_load.run_load(
+        _cfg(processed_root="/tmp/no-processed-data"),
+        gw,
+        merges_sql="MERGE a USING b ON x WHEN MATCHED THEN UPDATE SET y = 1;",
+        staging_dq_sql="SELECT 'uniqueness' AS check_name;",
+        dq_sql="",
+        marts={"01.sql": "CREATE OR REPLACE TABLE x AS SELECT 1;"},
+    )
+    assert result.status == "PROVISIONAL"
+    assert result.dq_failures == ["uniqueness"]
+    assert result.merges == []
+    assert result.marts == []
+
+
 def test_project_placeholder_is_rendered_not_parameterised():
     gw = FakeGateway()
     bq_load.run_load(

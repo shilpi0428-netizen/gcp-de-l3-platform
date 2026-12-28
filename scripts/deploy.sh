@@ -9,12 +9,13 @@
 # Idempotent: safe to run repeatedly. Steps:
 #   1. bootstrap Terraform state bucket (once)
 #   2. enable APIs
-#   3. terraform apply — buckets, BigQuery, IAM, secrets, Cloud Run, Scheduler,
-#      Composer, budget + alerts
+#   3. terraform apply without Cloud Run — buckets, BigQuery, IAM, secrets,
+#      Scheduler, Composer, budget + alerts
 #   4. build + push the 6 container images (Cloud Build)
-#   5. set the secrets (orders-api token, tokenisation key) if missing
-#   6. upload DAGs + Spark code + SQL bundle to GCS
-#   7. seed orders-api and trigger the first file-generator run
+#   5. terraform apply with Cloud Run, now that images exist
+#   6. set the secrets (orders-api token, tokenisation key) if missing
+#   7. upload DAGs + Spark code + SQL bundle to GCS
+#   8. seed orders-api and trigger the first file-generator run
 # =============================================================================
 set -euo pipefail
 
@@ -46,7 +47,7 @@ gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleap
   storage.googleapis.com --project "${PROJECT_ID}"
 
 # 3. Terraform apply
-echo "==> [3/7] terraform init + apply"
+echo "==> [3/8] terraform init + base apply"
 cat > "${TF_DIR}/backend.hcl" <<EOF
 bucket = "${STATE_BUCKET}"
 prefix = "ecommerce-platform"
@@ -57,10 +58,11 @@ terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="region=${REGION}" \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
+  -var="create_cloud_run_services=false" \
   ${TERRAFORM_EXTRA_VARS:-}
 
 # 4. Build + push images (Cloud Build; no local Docker needed)
-echo "==> [4/7] Build + push container images"
+echo "==> [4/8] Build + push container images"
 REGISTRY="${REGION}-docker.pkg.dev/${PROJECT_ID}/platform"
 gcloud services enable cloudbuild.googleapis.com artifactregistry.googleapis.com --project "${PROJECT_ID}"
 gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
@@ -70,36 +72,52 @@ build_push() {
   echo "    building ${name}..."
   gcloud builds submit "${context}" \
     --project "${PROJECT_ID}" \
+    --dockerfile "${dockerfile}" \
     --tag "${REGISTRY}/${name}:latest" \
     --timeout=1200s --quiet >/dev/null
 }
 
-build_push orders-api        "${ROOT}/services/orders_api"        "${ROOT}/services/orders_api/Dockerfile"
-build_push file-generator    "${ROOT}/services/file_generator"    "${ROOT}/services/file_generator/Dockerfile"
-build_push orders-extractor  "${ROOT}/services/orders_extractor"  "${ROOT}/services/orders_extractor/Dockerfile"
-build_push status-api        "${ROOT}/services/status_api"        "${ROOT}/services/status_api/Dockerfile"
-build_push pii-lookup        "${ROOT}/services/pii_lookup"        "${ROOT}/services/pii_lookup/Dockerfile"
-build_push bq-loader         "${ROOT}"                            "${ROOT}/scripts/Dockerfile.bq_loader"
+build_push orders-api        "${ROOT}/services/orders_api"        "Dockerfile"
+build_push file-generator    "${ROOT}/services/file_generator"    "Dockerfile"
+build_push orders-extractor  "${ROOT}/services/orders_extractor"  "Dockerfile"
+build_push status-api        "${ROOT}/services/status_api"        "Dockerfile"
+build_push pii-lookup        "${ROOT}/services/pii_lookup"        "Dockerfile"
+build_push bq-loader         "${ROOT}"                            "scripts/Dockerfile.bq_loader"
 
-# 4b. BigQuery column descriptions + labels (DDL itself is applied by Terraform)
-echo "==> [4b/7] Apply BigQuery descriptions"
-"${ROOT}/scripts/apply_sql.sh" "${PROJECT_ID}" || echo "    (descriptions step failed — apply later with scripts/apply_sql.sh)"
+# 5. Create Cloud Run resources after the images exist.
+echo "==> [5/8] terraform apply with Cloud Run"
+terraform -chdir="${TF_DIR}" apply -auto-approve \
+  -var="project_id=${PROJECT_ID}" \
+  -var="region=${REGION}" \
+  -var="name_prefix=${NAME_PREFIX}" \
+  -var="environment=${ENVIRONMENT}" \
+  -var="create_cloud_run_services=true" \
+  ${TERRAFORM_EXTRA_VARS:-}
 
-# 5. Secrets (only if not already set)
-echo "==> [5/7] Secrets"
+# 6. Secrets (replace Terraform placeholders, but do not rotate real secrets)
+echo "==> [6/8] Secrets"
 TOKEN_SECRET="${NAME_PREFIX}-orders-api-token"
 KEY_SECRET="${NAME_PREFIX}-tokenisation-key"
-if ! gcloud secrets versions describe latest --secret "${TOKEN_SECRET}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+TOKEN_VALUE="$(gcloud secrets versions access latest --secret "${TOKEN_SECRET}" --project "${PROJECT_ID}" 2>/dev/null || true)"
+KEY_VALUE="$(gcloud secrets versions access latest --secret "${KEY_SECRET}" --project "${PROJECT_ID}" 2>/dev/null || true)"
+if [[ -z "${TOKEN_VALUE}" || "${TOKEN_VALUE}" == "replace-me-orders-api-token" ]]; then
   gcloud secrets versions add "${TOKEN_SECRET}" --project "${PROJECT_ID}" \
     --data-file=<(openssl rand -hex 32)
 fi
-if ! gcloud secrets versions describe latest --secret "${KEY_SECRET}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+if [[ -z "${KEY_VALUE}" || "${KEY_VALUE}" == "replace-me-tokenisation-key" ]]; then
   gcloud secrets versions add "${KEY_SECRET}" --project "${PROJECT_ID}" \
     --data-file=<(openssl rand -base64 32)
 fi
 
-# 6. Code bundles: DAGs + Spark + SQL to GCS
-echo "==> [6/7] Upload code bundles"
+# Force a new orders-api revision so it reads the real token version rather
+# than the Terraform placeholder loaded by the first Cloud Run startup.
+gcloud run services update "${NAME_PREFIX}-orders-api" \
+  --region "${REGION}" --project "${PROJECT_ID}" \
+  --update-env-vars "ORDERS_API_SECRET=projects/${PROJECT_ID}/secrets/${TOKEN_SECRET}" \
+  --quiet
+
+# 7. Code bundles: DAGs + Spark + SQL to GCS
+echo "==> [7/8] Upload code bundles"
 SPARK_BUCKET="${NAME_PREFIX}-${ENVIRONMENT}-spark-${PROJECT_ID}"
 DAGS_BUCKET="${NAME_PREFIX}-${ENVIRONMENT}-spark-${PROJECT_ID}"
 gcloud storage cp "${ROOT}"/spark/common.py "${ROOT}"/spark/transforms.py \
@@ -113,14 +131,45 @@ if gcloud composer environments describe "${COMPOSER_ENV}" --location "${REGION}
   DAG_BUCKET="$(gcloud composer environments describe "${COMPOSER_ENV}" --location "${REGION}" --project "${PROJECT_ID}" --format='value(config.dagGcsPrefix)')"
   gcloud storage cp -r "${ROOT}/dags/"*.py "${DAG_BUCKET}/" || true
   gcloud storage cp -r "${ROOT}/sql" "${DAG_BUCKET}/../sql/" || true
+  for pair in \
+    "gcp_project_id:${PROJECT_ID}" \
+    "gcp_region:${REGION}" \
+    "name_prefix:${NAME_PREFIX}" \
+    "environment:${ENVIRONMENT}" \
+    "landing_bucket:${NAME_PREFIX}-${ENVIRONMENT}-landing-${PROJECT_ID}" \
+    "raw_bucket:${NAME_PREFIX}-${ENVIRONMENT}-raw-${PROJECT_ID}" \
+    "processed_bucket:${NAME_PREFIX}-${ENVIRONMENT}-processed-${PROJECT_ID}" \
+    "quarantine_bucket:${NAME_PREFIX}-${ENVIRONMENT}-quarantine-${PROJECT_ID}" \
+    "spark_bucket:${NAME_PREFIX}-${ENVIRONMENT}-spark-${PROJECT_ID}" \
+    "tokenisation_secret_name:projects/${PROJECT_ID}/secrets/${NAME_PREFIX}-tokenisation-key" \
+    "dataproc_sa:${NAME_PREFIX}-spark-transform@${PROJECT_ID}.iam.gserviceaccount.com" \
+    "subnetwork_uri:default"; do
+    key="${pair%%:*}"
+    value="${pair#*:}"
+    gcloud composer environments run "${COMPOSER_ENV}" \
+      --location "${REGION}" --project "${PROJECT_ID}" \
+      variables -- set "${key}" "${value}" >/dev/null
+  done
 fi
 
-# 7. Seed orders-api + first file-generator run
-echo "==> [7/7] Seed orders-api + first file drop"
+# 8. Seed orders-api + first file-generator run
+echo "==> [8/8] Seed orders-api + first file drop"
 ORDERS_API_URL="$(terraform -chdir="${TF_DIR}" output -json cloud_run_urls | python3 -c 'import json,sys; print(json.load(sys.stdin)["orders_api"])')"
+PII_LOOKUP_URL="$(terraform -chdir="${TF_DIR}" output -json cloud_run_urls | python3 -c 'import json,sys; print(json.load(sys.stdin)["pii_lookup"])')"
 if [[ -n "${ORDERS_API_URL}" ]]; then
-  # The service seeds its dataset on first boot; warm it up so the first
-  # extraction has data.
+  RAW_BUCKET="$(terraform -chdir="${TF_DIR}" output -json bucket_names | python3 -c 'import json,sys; print(json.load(sys.stdin)["raw"])')"
+  SEED_FILE="$(mktemp "/tmp/orders-api-seed.XXXXXX")"
+  (
+    cd "${ROOT}/services/orders_api"
+    python3 -m app.seed --orders 1000000 --days 60 --output "${SEED_FILE}"
+  )
+  gcloud storage cp "${SEED_FILE}" "gs://${RAW_BUCKET}/orders-api/orders.jsonl.gz" --project "${PROJECT_ID}" --quiet
+  rm -f "${SEED_FILE}"
+
+  # Set the service URL as the audience for support ID tokens, then warm it.
+  gcloud run services update "${NAME_PREFIX}-pii-lookup" \
+    --region "${REGION}" --project "${PROJECT_ID}" \
+    --update-env-vars "PII_LOOKUP_AUDIENCE=${PII_LOOKUP_URL%/}" --quiet
   curl -fsS "${ORDERS_API_URL}/healthz" >/dev/null || true
 fi
 gcloud run jobs execute "${NAME_PREFIX}-file-generator" \

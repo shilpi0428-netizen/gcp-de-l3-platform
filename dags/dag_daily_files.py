@@ -74,8 +74,8 @@ with dag:
         bucket_name="{{ var.value.landing_bucket }}",
         object_name="landing/items/items_{{ ds }}.csv",
         timeout_hours=4.0,  # 02:05 -> 06:05 UTC cut-off
+        soft_fail=True,
     )
-    sense_items.success = None  # placeholder; soft-fail handled by branch below
 
     sense_customers = gcs_file_sensor(
         "sense_customers_file",
@@ -114,6 +114,7 @@ with dag:
         task_id="items_arrived_before_cutoff",
         python_callable=_items_present,
         dag=dag,
+        trigger_rule="none_failed_min_one_success",
     )
 
     # Full transform for the lookback window (late/corrected data).
@@ -252,9 +253,94 @@ with dag:
         """,
     )
 
+    # A file that arrives after the 06:00 finance cut-off can still become
+    # FINAL by 12:00.  This sensor starts after the provisional publish and
+    # re-runs the day only when the late file actually arrives.
+    sense_late_items = gcs_file_sensor(
+        "sense_late_items_file",
+        dag,
+        bucket_name="{{ var.value.landing_bucket }}",
+        object_name="landing/items/items_{{ ds }}.csv",
+        timeout_hours=6.0,
+        soft_fail=True,
+    )
+
+    spark_late = spark_batch_operator(
+        "spark_transform_late_items",
+        dag,
+        main_python_file_uri="gs://{{ var.value.spark_bucket }}/spark/transform_job.py",
+        args=spark_args,
+        batch_id="daily-files-late-{{ ds_nodash }}",
+    )
+
+    load_late = CloudRunExecuteJobOperator(
+        task_id="load_late_items_to_bigquery",
+        dag=dag,
+        project_id=project_id(),
+        region=region(),
+        job_name="bq-loader",
+        overrides={
+            "container_overrides": [
+                {
+                    "args": [
+                        "--date",
+                        "{{ ds }}",
+                        "--start-date",
+                        "{{ macros.ds_add(ds, -7) }}",
+                        "--run-id",
+                        "{{ run_id }}",
+                        "--status",
+                        "FINAL",
+                    ],
+                    "env": [
+                        {"name": "RUN_ID", "value": "{{ run_id }}"},
+                        {"name": "PARTITION_DATE", "value": "{{ ds }}"},
+                    ],
+                }
+            ]
+        },
+        trigger_rule="none_failed_min_one_success",
+    )
+
+    publish_late = bigquery_insert(
+        task_id="publish_late_items_final",
+        dag=dag,
+        sql="""
+        MERGE `${project}.ops.partition_status` T
+        USING (
+          SELECT 'order_items' AS dataset,
+                 DATE('{{ ds }}') AS partition_date,
+                 'FINAL' AS status,
+                 CURRENT_TIMESTAMP() AS last_refresh_at,
+                 (SELECT COUNT(*) FROM `${project}.curated.order_items`
+                  WHERE order_date = DATE('{{ ds }}')) AS row_count,
+                 'PASS' AS dq_status,
+                 '{{ run_id }}' AS run_id,
+                 '{{ run_id }}' AS pipeline_run,
+                 21600 AS freshness_sla_seconds,
+                 'daily_files' AS last_refreshed_by
+        ) S
+        ON T.dataset = S.dataset AND T.partition_date = S.partition_date
+        WHEN MATCHED THEN UPDATE SET
+          status = S.status, last_refresh_at = S.last_refresh_at,
+          row_count = S.row_count, dq_status = S.dq_status,
+          run_id = S.run_id, pipeline_run = S.pipeline_run,
+          freshness_sla_seconds = S.freshness_sla_seconds,
+          last_refreshed_by = S.last_refreshed_by
+        WHEN NOT MATCHED THEN INSERT (
+          dataset, partition_date, status, last_refresh_at, row_count,
+          dq_status, run_id, pipeline_run, freshness_sla_seconds, last_refreshed_by
+        ) VALUES (
+          S.dataset, S.partition_date, S.status, S.last_refresh_at, S.row_count,
+          S.dq_status, S.run_id, S.pipeline_run, S.freshness_sla_seconds,
+          S.last_refreshed_by);
+        """,
+    )
+
     [sense_customers, sense_fx, sense_items] >> branch
     branch >> spark_transform
     branch >> spark_transform_provisional
     spark_transform >> load
     spark_transform_provisional >> load
     load >> publish >> record_run
+    publish >> sense_late_items >> spark_late >> load_late >> publish_late

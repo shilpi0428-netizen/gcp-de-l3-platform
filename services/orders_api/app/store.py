@@ -68,6 +68,7 @@ class OrderStore:
         self._index_ids: list[str] = []
         self._rng = random.Random(42)
         self._loaded = False
+        self._next_order_id = 1
         self._dataset_path = dataset_path
         self._dataset_bucket = dataset_bucket
 
@@ -78,6 +79,14 @@ class OrderStore:
                 return
             for row in self._read_rows():
                 self._put_locked(Order(**row))
+            if self._orders:
+                numeric_ids = [
+                    int(order_id.split("-", 1)[1])
+                    for order_id in self._orders
+                    if order_id.startswith("ORD-")
+                    and order_id.split("-", 1)[1].isdigit()
+                ]
+                self._next_order_id = max(numeric_ids, default=0) + 1
             self._loaded = True
             log.info("store_loaded", extra={"orders": len(self._orders)})
 
@@ -187,6 +196,22 @@ class OrderStore:
             )
             self._put_locked(order)
             return order
+
+    def create_batch(self, batch_size: int, now: datetime | None = None) -> int:
+        """Create synthetic orders continuously, including marketplace skew."""
+        now = now or utcnow()
+        created = 0
+        with self._lock:
+            for _ in range(batch_size):
+                order_id = f"ORD-{self._next_order_id:07d}"
+                self._next_order_id += 1
+                if self._rng.random() < 0.05:
+                    customer_id = f"CUST-MKT-{self._rng.randrange(5):04d}"
+                else:
+                    customer_id = f"CUST-{self._rng.randrange(1, 200001):06d}"
+                self.create_order(order_id, customer_id, now)
+                created += 1
+        return created
 
     def mutate_batch(self, batch_size: int, now: datetime | None = None) -> int:
         """Advance statuses on a sample of orders up to 30 days old."""

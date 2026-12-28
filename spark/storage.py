@@ -221,6 +221,31 @@ def list_complete_orders_runs(spark: SparkSession, raw_orders_root: str) -> list
     return sorted(runs)
 
 
+def list_deletion_tombstones(
+    spark: SparkSession, processed_root: str
+) -> list[str]:
+    """Read customer IDs from processed/_deletions/<customer_id>.json."""
+    import os
+
+    deletion_root = processed_path(processed_root, "_deletions")
+    ids: list[str] = []
+    if deletion_root.startswith("gs://"):
+        hpath, fs = _hadoop_fs(spark, deletion_root)
+        if not fs.exists(hpath):
+            return ids
+        for status in fs.listStatus(hpath):
+            name = status.getPath().getName()
+            if name.endswith(".json"):
+                ids.append(name[:-5])
+    elif os.path.isdir(deletion_root):
+        ids = [
+            name[:-5]
+            for name in os.listdir(deletion_root)
+            if name.endswith(".json")
+        ]
+    return sorted(ids)
+
+
 # ------------------------------------------------------------------ readers --
 def read_orders_pages(
     spark: SparkSession, raw_orders_root: str, run_id: str

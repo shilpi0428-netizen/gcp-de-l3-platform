@@ -40,7 +40,7 @@ def _make_client(chaos: ChaosConfig):
 
 @pytest.fixture()
 def client():
-    yield _make_client(ChaosConfig(enabled=False))
+    yield _make_client(ChaosConfig(enabled=False, hard_rate_limit_rps=1e9))
 
 
 def _auth(token: str = "test-token") -> dict:
@@ -134,3 +134,11 @@ def test_background_mutation_advances_status():
     changed = store.mutate_batch(1)
     assert changed == 1
     assert store.get("ORD-X").order_status == "completed"
+
+
+def test_background_creation_adds_new_orders():
+    store = OrderStore()
+    created = store.create_batch(3)
+    assert created == 3
+    assert store.count() == 3
+    assert store.get("ORD-0000001") is not None

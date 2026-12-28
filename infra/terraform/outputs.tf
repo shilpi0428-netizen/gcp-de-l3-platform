@@ -26,6 +26,7 @@ output "cloud_run_jobs" {
     file_generator   = google_cloud_run_v2_job.file_generator[0].name
     orders_extractor = google_cloud_run_v2_job.orders_extractor[0].name
     bq_loader        = google_cloud_run_v2_job.bq_loader[0].name
+    deletion_worker  = google_cloud_run_v2_job.deletion_worker[0].name
   } : {}
 }
 
@@ -51,6 +52,8 @@ output "airflow_variables_to_set" {
   value = {
     gcp_project_id           = var.project_id
     gcp_region               = var.region
+    name_prefix              = var.name_prefix
+    environment              = var.environment
     landing_bucket           = local.landing_bucket
     raw_bucket               = local.raw_bucket
     processed_bucket         = local.processed_bucket
