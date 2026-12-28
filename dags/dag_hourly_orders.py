@@ -38,7 +38,6 @@ dag = make_dag(
         "finalises."
     ),
     tags=["ecommerce-platform", "hourly", "orders"],
-    max_active_runs=1,
 )
 
 with dag:

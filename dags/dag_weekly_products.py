@@ -35,7 +35,6 @@ dag = make_dag(
         "dim_product SCD2 and resolves inferred members."
     ),
     tags=["ecommerce-platform", "weekly", "products"],
-    max_active_runs=1,
 )
 
 with dag:

@@ -63,7 +63,6 @@ dag = make_dag(
         "loads curated + marts, runs DQ gates, and sets PROVISIONAL/FINAL."
     ),
     tags=["ecommerce-platform", "daily", "files"],
-    max_active_runs=1,
 )
 
 with dag:

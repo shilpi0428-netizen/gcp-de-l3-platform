@@ -35,7 +35,6 @@ dag = make_dag(
         "(idempotent), BigQuery MERGE. Same result as the daily runs."
     ),
     tags=["ecommerce-platform", "backfill"],
-    max_active_runs=1,
 )
 
 with dag:

@@ -36,7 +36,7 @@ Spark, orchestrates with Airflow and serves governed, analytics-ready data in Bi
                         │ DataprocServerlessSparkSubmitOperator
                         ▼
          ┌───────────────────────────────────────────────────────────────┐
-         │  PySpark job (spark/transform.py) on Dataproc Serverless      │
+         │  PySpark job (spark/transform_job.py) on Dataproc Serverless      │
          │  dedupe · validate · quarantine · tokenize · reconcile        │
          │  write Parquet to gs://…-processed (partitioned, idempotent)  │
          └──────────────┬───────────────────────────────────────────────┘
@@ -57,21 +57,23 @@ Spark, orchestrates with Airflow and serves governed, analytics-ready data in Bi
 ## Repository layout
 
 ```
-services/orders-api/         simulated upstream API (FastAPI, Cloud Run service)
-services/file-generator/     simulated file drops (Cloud Run job + Cloud Scheduler)
-services/orders-extractor/   resilient Python API extractor (Cloud Run job)
-services/status-api/         data-product status + freshness (Cloud Run service)
-services/pii-lookup/         audited support PII access (Cloud Run service)
-spark/                       PySpark transformation job (Dataproc Serverless)
-dags/                        Airflow DAGs (hourly, daily, weekly, deletion, DQ)
-sql/bigquery/                DDL: datasets, tables, views, row access policies
+services/orders_api/         simulated upstream API (FastAPI, Cloud Run service) — deployed as orders-api
+services/file_generator/     simulated file drops (Cloud Run job + Cloud Scheduler)
+services/orders_extractor/   resilient Python API extractor (Cloud Run job)
+services/status_api/         data-product status + freshness (Cloud Run service)
+services/pii_lookup/         audited support PII access (Cloud Run service)
+spark/                       PySpark transformation job (Dataproc Serverless) + local tests
+jobs/                        optional standalone job entrypoints
+scripts/bq_load.py           BigQuery loader (staging → MERGE → DQ gates → marts → status)
+dags/                        Airflow DAGs (hourly, daily, weekly, finance, deletion, backfill)
+sql/bigquery/                DDL: datasets, tables (00 staging, 01 curated/marts/ops/audit, descriptions)
 sql/marts/                   8 versioned mart SQL files
 sql/dq/                      Data-quality gate SQL (BigQuery)
 contracts/                   Data contracts (YAML, one per source)
 infra/terraform/             Terraform for every GCP resource
-scripts/                     deploy, teardown, replay, backfill, deletion helpers
-docs/                        Runbook, design notes, scenario evidence
-tests/                       Cross-cutting tests and fixtures
+scripts/                     deploy, teardown, replay, deletion, rotation, evidence
+ docs/                       Runbook, design notes, governance, scenario evidence
+tests/                       Cross-cutting tests (loader) and fixtures
 ```
 
 ## Quick start (empty GCP project)
@@ -109,7 +111,7 @@ scripts/teardown.sh               # terraform destroy + delete generated buckets
 | Analysts | Customer-level analysis with stable key, no raw PII | `dim_customer` (SCD2) with tokenised key; column policy tags; analyst can query marts, denied on vault |
 | Marketing | Lists only for `marketing_consent = Y` at time of use | `marts.marketing_audience` built from currently-consented SCD2 members, no PII |
 | Customer support | Look up one customer by ID; every lookup audited | `pii-lookup` Cloud Run service, IAM-only (`roles/run.invoker` on support group) + audit table |
-| Privacy / legal | Deletion within 72 h across every layer with evidence | `dags/customer_deletion_dag.py` + `scripts/deletion.py`, writes `audit.deletion_requests` evidence record |
+| Privacy / legal | Deletion within 72 h across every layer with evidence | `dags/dag_customer_deletion.py` + `scripts/deletion.py`, writes `audit.deletion_requests` evidence record |
 
 **Finality policy (daily files):**
 
@@ -207,6 +209,35 @@ everywhere, and partition-level idempotency via MERGE on `run_id`.
 | Item | Amount |
 |---|---|
 | *(to be filled after live run — see `docs/evidence/spend.md`)* | $0.00 |
+
+## Tests
+
+Each service has its own `app` package, so its suite runs from the service directory; the
+Spark suite runs from the repo root (needs a JDK 17, `JAVA_HOME`).
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+for s in orders_api file_generator orders_extractor status_api pii_lookup; do
+  (cd services/$s && ../../.venv/bin/python -m pytest tests -q)
+done
+.venv/bin/python -m pytest spark/tests -q      # unit + integration (local Spark session)
+.venv/bin/python -m pytest tests -q           # BigQuery loader with a fake gateway
+```
+
+`python scripts/collect_evidence.py` runs the suite once and regenerates
+`docs/evidence/results.md` (scenario → test map).
+
+## Docs index
+
+| Doc | What it covers |
+|---|---|
+| [`docs/runbook.md`](docs/runbook.md) | rerun a date, backfill, replay quarantine, late/broken file, rotate secrets, deletion, teardown, Composer pause, scenario triggers |
+| [`docs/design_notes.md`](docs/design_notes.md) | Composer vs self-hosted, join strategies, partition/file sizing, MERGE vs append, tokenisation, consent, CMEK, 100× scale |
+| [`docs/governance.md`](docs/governance.md) | personas, service accounts (least privilege), classification, policy tags, contracts, lineage |
+| [`docs/evidence/scenarios.md`](docs/evidence/scenarios.md) | the 12 brief §9 scenarios — trigger, behaviour, where the evidence is |
+| [`docs/evidence/results.md`](docs/evidence/results.md) | automated pass/fail per scenario (regenerated by `scripts/collect_evidence.py`) |
+| [`docs/evidence/spend.md`](docs/evidence/spend.md) | actual GCP spend report (budget + expected cost + capture method) |
+| [`contracts/*.yaml`](contracts/) | one data contract per source: schema, frequency, cut-off, owner, DQ rules, chaos |
 
 ## Live session
 
