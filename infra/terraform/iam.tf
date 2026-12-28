@@ -193,6 +193,12 @@ resource "google_bigquery_dataset_iam_member" "status_api_ops_reader" {
   member     = "serviceAccount:${local.sa_status_api}"
 }
 
+resource "google_bigquery_dataset_iam_member" "status_api_ops_audit_reader" {
+  dataset_id = google_bigquery_dataset.dataset["ops_audit"].dataset_id
+  role       = "roles/bigquery.dataViewer"
+  member     = "serviceAccount:${local.sa_status_api}"
+}
+
 resource "google_project_iam_member" "status_api_job_user" {
   project = var.project_id
   role    = "roles/bigquery.jobUser"
@@ -209,6 +215,12 @@ resource "google_bigquery_dataset_iam_member" "pii_lookup_vault_reader" {
 
 resource "google_bigquery_dataset_iam_member" "pii_lookup_audit_writer" {
   dataset_id = google_bigquery_dataset.dataset["audit"].dataset_id
+  role       = "roles/bigquery.dataEditor"
+  member     = "serviceAccount:${local.sa_pii_lookup}"
+}
+
+resource "google_bigquery_dataset_iam_member" "pii_lookup_ops_audit_writer" {
+  dataset_id = google_bigquery_dataset.dataset["ops_audit"].dataset_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:${local.sa_pii_lookup}"
 }
@@ -306,6 +318,7 @@ resource "google_bigquery_dataset_iam_member" "deletion_editor" {
     marts     = google_bigquery_dataset.dataset["marts"].dataset_id
     pii_vault = google_bigquery_dataset.dataset["pii_vault"].dataset_id
     audit     = google_bigquery_dataset.dataset["audit"].dataset_id
+    ops_audit = google_bigquery_dataset.dataset["ops_audit"].dataset_id
   }
   dataset_id = each.value
   role       = "roles/bigquery.dataEditor"

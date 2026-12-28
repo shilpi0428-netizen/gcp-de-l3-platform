@@ -26,15 +26,13 @@ CREATE OR REPLACE TABLE `${project}.marts.revenue_by_region_daily` PARTITION BY 
         ORDER BY d.valid_from DESC
       ) = 1
   )
-SELECT order_date,
-  region_code,
+SELECT p.order_date,
+  p.region_code,
   COUNT(*) AS completed_orders,
-  CAST(SUM(oi.line_total) AS NUMERIC) AS revenue_usd,
+  CAST(SUM(oi.line_total * p.rate_to_usd) AS NUMERIC) AS revenue_usd,
   @run_id AS run_id
 FROM point_in_time p
   JOIN `${project}.curated.order_items` oi ON oi.order_id = p.order_id
 WHERE p.rate_to_usd IS NOT NULL
-GROUP BY order_date,
-  region_code
-ORDER BY order_date,
-  region_code;
+GROUP BY p.order_date,
+  p.region_code;

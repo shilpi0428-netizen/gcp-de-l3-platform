@@ -161,6 +161,46 @@ def dedupe_items(df: DataFrame) -> DataFrame:
     return dedupe_latest(df, ["order_id", "item_id"])
 
 
+# ------------------------------------------------------- point-in-time joins --
+def point_in_time_customer_join(
+    orders: DataFrame, customer_dim: DataFrame
+) -> DataFrame:
+    """Enrich orders with the customer SCD2 version valid on order_date."""
+    dimensions = (
+        F.broadcast(
+            customer_dim.select(
+                "customer_token",
+                "region",
+                "segment",
+                "marketing_consent",
+                "valid_from",
+                "valid_to",
+            )
+        )
+        .alias("d")
+    )
+    joined = orders.alias("o").join(
+        dimensions,
+        (
+            F.col("o.customer_token") == F.col("d.customer_token")
+        )
+        & (F.col("o.order_date") >= F.col("d.valid_from"))
+        & (
+            F.col("d.valid_to").isNull()
+            | (F.col("o.order_date") <= F.col("d.valid_to"))
+        ),
+        "left",
+    )
+    return joined.select(
+        "o.*",
+        F.col("d.region").alias("customer_region"),
+        F.col("d.segment").alias("customer_segment"),
+        F.col("d.marketing_consent").alias("customer_consent"),
+        F.col("d.valid_from").alias("customer_valid_from"),
+        F.col("d.valid_to").alias("customer_valid_to"),
+    )
+
+
 # ------------------------------------------------------------------- SCD2 --
 def build_scd_rows(
     snapshot: DataFrame,
@@ -275,8 +315,10 @@ def reconcile(
     )
     joined = salted_orders.join(salted_items, on=["order_id", "_salt"], how="left").drop("_salt")
 
-    fx_for_day = fx.filter(F.col("rate_date") == F.lit(anchor.isoformat())).select(
-        F.col("currency").alias("fx_currency"), F.col("rate_to_usd")
+    fx_for_day = F.broadcast(
+        fx.filter(F.col("rate_date") == F.lit(anchor.isoformat())).select(
+            F.col("currency").alias("fx_currency"), F.col("rate_to_usd")
+        )
     )
     joined = joined.join(fx_for_day, joined.currency == F.col("fx_currency"), "left").drop(
         "fx_currency"

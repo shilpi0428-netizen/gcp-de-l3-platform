@@ -1,0 +1,83 @@
+x-airflow-environment: &airflow-environment
+    AIRFLOW__CORE__EXECUTOR: CeleryExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__FERNET_KEY: "${AIRFLOW_FERNET_KEY}"
+    AIRFLOW__WEBSERVER__SECRET_KEY: "${AIRFLOW_WEBSERVER_SECRET_KEY}"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:airflow@postgres/airflow
+    AIRFLOW__CELERY__BROKER_URL: redis://redis:6379/0
+    _PIP_ADDITIONAL_REQUIREMENTS: apache-airflow-providers-google==10.24.0
+    GCP_PROJECT_ID: "${PROJECT_ID}"
+    GCP_REGION: "${REGION:-us-central1}"
+    LANDING_BUCKET: "${LANDING_BUCKET}"
+    RAW_BUCKET: "${RAW_BUCKET}"
+    PROCESSED_BUCKET: "${PROCESSED_BUCKET}"
+    QUARANTINE_BUCKET: "${QUARANTINE_BUCKET}"
+    SPARK_BUCKET: "${SPARK_BUCKET}"
+    ALERT_EMAIL: "${ALERT_EMAIL:-}"
+    ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.10.5
+  environment: *airflow-environment
+  volumes:
+    - ../../dags:/opt/airflow/dags
+    - ../../sql:/opt/airflow/sql
+    - ../../scripts:/opt/airflow/scripts
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  airflow-init:
+    <<: *airflow-common
+    command: bash -c "airflow db migrate && airflow users create --username admin --password \"$${AIRFLOW_ADMIN_PASSWORD}\" --firstname Admin --lastname User --role Admin --email \"$${AIRFLOW_ADMIN_EMAIL}\""
+    environment:
+      <<: *airflow-environment
+      AIRFLOW_ADMIN_PASSWORD: "${AIRFLOW_ADMIN_PASSWORD}"
+      AIRFLOW_ADMIN_EMAIL: "${AIRFLOW_ADMIN_EMAIL}"
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+
+  airflow-worker:
+    <<: *airflow-common
+    command: celery worker
+
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+
+volumes:
+  postgres-db:

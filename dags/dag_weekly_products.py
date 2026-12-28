@@ -121,7 +121,7 @@ with dag:
         task_id="record_pipeline_run",
         dag=dag,
         sql="""
-        INSERT INTO `${project}.ops.pipeline_runs`
+        INSERT INTO `${project}.ops_audit.pipeline_runs`
           (run_id, dag_id, task_id, dataset, partition_date, status,
            started_at, finished_at, log_url)
         VALUES

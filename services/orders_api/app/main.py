@@ -95,7 +95,7 @@ class AppState:
                     extra={
                         "run_id": "mutator",
                         "rows": changed,
-                        "created": created,
+                        "created_count": created,
                     },
                 )
             except Exception:  # pragma: no cover - defensive

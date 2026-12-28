@@ -17,34 +17,46 @@ CREATE OR REPLACE TABLE `${project}.marts.revenue_region_pit_vs_current` PARTITI
       AND o.order_date BETWEEN @start_date AND @end_date
       AND fx.rate_to_usd IS NOT NULL
   ),
-  point_in_time AS (
+  enriched AS (
     SELECT c.month,
+      c.customer_token,
       c.line_total * c.rate_to_usd AS revenue_usd,
-      COALESCE(d.region, 'UNKNOWN') AS pit_region
+      COALESCE(pit.region, 'UNKNOWN') AS pit_region,
+      COALESCE(cur.region, 'UNKNOWN') AS current_region
     FROM completed c
-      LEFT JOIN `${project}.curated.dim_customer` d ON d.customer_token = c.customer_token
-      AND c.order_date BETWEEN d.valid_from AND COALESCE(d.valid_to, DATE '9999-12-31') QUALIFY ROW_NUMBER() OVER (
+      LEFT JOIN `${project}.curated.dim_customer` pit
+        ON pit.customer_token = c.customer_token
+       AND c.order_date BETWEEN pit.valid_from
+                           AND COALESCE(pit.valid_to, DATE '9999-12-31')
+      LEFT JOIN `${project}.curated.dim_customer` cur
+        ON cur.customer_token = c.customer_token
+       AND cur.is_current
+    QUALIFY ROW_NUMBER() OVER (
         PARTITION BY c.order_id,
         c.customer_token
-        ORDER BY d.valid_from DESC
+        ORDER BY pit.valid_from DESC
       ) = 1
   ),
-  current_region AS (
-    SELECT c.month,
-      c.line_total * c.rate_to_usd AS revenue_usd,
-      COALESCE(d.region, 'UNKNOWN') AS current_region
-    FROM completed c
-      LEFT JOIN `${project}.curated.dim_customer` d ON d.customer_token = c.customer_token
-      AND d.is_current
+  pit AS (
+    SELECT month,
+      pit_region AS region_code,
+      SUM(revenue_usd) AS revenue_pit_usd
+    FROM enriched
+    GROUP BY month, pit_region
+  ),
+  current AS (
+    SELECT month,
+      current_region AS region_code,
+      SUM(revenue_usd) AS revenue_current_region_usd
+    FROM enriched
+    GROUP BY month, current_region
   )
-SELECT pit.month,
-  pit.pit_region AS region_code,
-  CAST(SUM(pit.revenue_usd) AS NUMERIC) AS revenue_pit_usd,
-  CAST(SUM(cur.revenue_usd) AS NUMERIC) AS revenue_current_region_usd
-FROM point_in_time pit
-  JOIN current_region cur ON cur.month = pit.month
-  AND cur.current_region = pit.pit_region
-GROUP BY pit.month,
-  pit.pit_region
-ORDER BY pit.month,
-  region_code;
+SELECT COALESCE(pit.month, current.month) AS month,
+  COALESCE(pit.region_code, current.region_code) AS region_code,
+  CAST(COALESCE(pit.revenue_pit_usd, 0) AS NUMERIC) AS revenue_pit_usd,
+  CAST(COALESCE(current.revenue_current_region_usd, 0) AS NUMERIC)
+    AS revenue_current_region_usd
+FROM pit
+FULL OUTER JOIN current
+  ON pit.month = current.month
+ AND pit.region_code = current.region_code;

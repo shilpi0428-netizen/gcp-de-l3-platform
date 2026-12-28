@@ -13,5 +13,4 @@ SELECT @run_date AS run_date,
 FROM `${project}.curated.dim_customer`
 WHERE is_current
   AND marketing_consent = 'Y'
-  AND customer_token IS NOT NULL
-ORDER BY customer_token;
+  AND customer_token IS NOT NULL;

@@ -74,7 +74,9 @@ def _cfg_for(tmp_path, day: date, **overrides) -> tj.TransformConfig:
     return cfg
 
 
-def _drop_orders(raw_root: str, day: date, n: int = 6) -> None:
+def _drop_orders(
+    raw_root: str, day: date, n: int = 6, customer_id: str | None = None
+) -> None:
     """Write a committed extractor run: page JSON + _MANIFEST + _SUCCESS."""
     run_id = "run-" + day.isoformat()
     prefix = os.path.join(raw_root, run_id)
@@ -82,7 +84,8 @@ def _drop_orders(raw_root: str, day: date, n: int = 6) -> None:
     orders = [
         {
             "order_id": f"ORD-{day.toordinal()}-{i}",
-            "customer_id": f"CUST-{day.toordinal()}-{i % 2}",
+            "customer_id": customer_id
+            or f"CUST-{day.toordinal()}-{i % 2}",
             "order_status": "completed",
             "order_total": 20.0,
             "currency": "USD",
@@ -276,6 +279,29 @@ def test_scd2_region_change_mid_month_adds_new_version(tmp_path, spark):
     assert old_version["valid_to"] == date(2026, 12, 5)
 
 
+def test_transform_writes_point_in_time_customer_join(tmp_path, spark):
+    day = date(2026, 12, 6)
+    _generate_landing(tmp_path, day)
+    _drop_orders(
+        str(tmp_path / "raw_orders"), day, customer_id="CUST-000001"
+    )
+    cfg = _cfg_for(tmp_path, day)
+
+    tj.run_transform(cfg, spark, key=b"test-key")
+
+    pit = spark.read.parquet(
+        str(tmp_path / "processed" / "order_customer_pit")
+    )
+    rows = pit.collect()
+    assert rows
+    assert all(r["customer_region"] is not None for r in rows)
+    assert all(r["customer_valid_from"] <= r["order_date"] for r in rows)
+    assert all(
+        r["customer_valid_to"] is None or r["order_date"] <= r["customer_valid_to"]
+        for r in rows
+    )
+
+
 def test_rerun_is_idempotent(tmp_path, spark):
     day = date(2026, 12, 6)
     _generate_landing(tmp_path, day)
@@ -300,15 +326,12 @@ def test_rerun_is_idempotent(tmp_path, spark):
     )
 
 
-def test_fx_missing_produces_fx_missing_status_not_zero_revenue(tmp_path, spark):
+def test_fx_missing_blocks_publish(tmp_path, spark):
     day = date(2026, 12, 6)
     _generate_landing(tmp_path, day, fx_missing_probability=1.0)
     _drop_orders(str(tmp_path / "raw_orders"), day)
     cfg = _cfg_for(tmp_path, day)
 
-    tj.run_transform(cfg, spark, key=b"test-key")
-    rec = spark.read.parquet(str(tmp_path / "processed" / "order_reconciliation"))
-    rows = rec.collect()
-    assert rows
-    assert all(r["reconciliation_status"] == "fx_missing" for r in rows)
-    assert all(r["usd_order_total"] is None for r in rows)
+    with pytest.raises(tj.MissingFxError):
+        tj.run_transform(cfg, spark, key=b"test-key")
+    assert not (tmp_path / "processed").exists()

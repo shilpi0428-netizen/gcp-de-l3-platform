@@ -83,7 +83,7 @@ with dag:
         -- Data-quality gates after the mart rebuild (uniqueness, not-null,
         -- ranges, referential integrity, reconciliation, freshness, volume).
         -- Results are stored in ops.dq_results; a FAIL blocks FINAL.
-        INSERT INTO `${project}.ops.dq_results`
+        INSERT INTO `${project}.ops_audit.dq_results`
           (run_date, run_id, dag_id, check_name, dataset, partition_date,
            status, metric_value, threshold, details, checked_at)
         WITH checks AS (
@@ -110,7 +110,7 @@ with dag:
           UNION ALL
           SELECT 'freshness', 'ops.partition_status',
                  COALESCE(MAX(TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), last_refresh_at, SECOND)), 999999), 86400
-          FROM `${project}.ops.partition_status`
+          FROM `${project}.ops_audit.partition_status`
           WHERE dataset = 'orders' AND partition_date = DATE('{{ ds }}')
           UNION ALL
           SELECT 'volume_anomaly', 'curated.orders',
@@ -142,7 +142,7 @@ with dag:
         SELECT IF(COUNTIF(status = 'FAIL') > 0,
                   ERROR('DQ gate failed for daily_finance — partition stays PROVISIONAL'),
                   'dq gates passed') AS result
-        FROM `${project}.ops.dq_results`
+        FROM `${project}.ops_audit.dq_results`
         WHERE dag_id = 'daily_finance' AND run_id = '{{ run_id }}';
         """,
     )
@@ -154,14 +154,14 @@ with dag:
         -- Promote the day to FINAL when: items file present, DQ gates pass,
         -- and the reconciliation exceptions mart has no *new* exceptions
         -- outside the grace window for this day.
-        MERGE `${project}.ops.partition_status` T
+        MERGE `${project}.ops_audit.partition_status` T
         USING (
           SELECT
             'order_items' AS dataset,
             DATE('{{ ds }}') AS partition_date,
             CASE
               WHEN EXISTS (
-                SELECT 1 FROM `${project}.ops.dq_results` D
+                SELECT 1 FROM `${project}.ops_audit.dq_results` D
                 WHERE D.dag_id = 'daily_finance' AND D.run_id = '{{ run_id }}'
                   AND D.status = 'FAIL'
               ) THEN 'PROVISIONAL'
@@ -176,7 +176,7 @@ with dag:
             (SELECT COUNT(*) FROM `${project}.curated.order_items`
              WHERE order_date = DATE('{{ ds }}')) AS row_count,
             CASE WHEN EXISTS (
-              SELECT 1 FROM `${project}.ops.dq_results` D
+              SELECT 1 FROM `${project}.ops_audit.dq_results` D
               WHERE D.dag_id = 'daily_finance' AND D.run_id = '{{ run_id }}'
                 AND D.status = 'FAIL'
             ) THEN 'FAIL' ELSE 'PASS' END AS dq_status,
@@ -205,7 +205,7 @@ with dag:
         task_id="record_pipeline_run",
         dag=dag,
         sql="""
-        INSERT INTO `${project}.ops.pipeline_runs`
+        INSERT INTO `${project}.ops_audit.pipeline_runs`
           (run_id, dag_id, task_id, dataset, partition_date, status,
            started_at, finished_at, log_url, details)
         VALUES

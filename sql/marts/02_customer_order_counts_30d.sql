@@ -11,5 +11,4 @@ WHERE order_date BETWEEN DATE_SUB(@run_date, INTERVAL 29 DAY)
   AND @run_date
 GROUP BY customer_token
 HAVING COUNT(*) > 5
-ORDER BY order_count_30d DESC,
-  customer_token;
+;

@@ -355,7 +355,7 @@ VALUES (
 --    Final is sticky: a FINAL partition is only re-opened when the caller
 --    passes @force_status='PROVISIONAL' (e.g. a late or corrected file).
 -- --------------------------------------------------------------------------
-MERGE `${project}.ops.partition_status` T USING (
+MERGE `${project}.ops_audit.partition_status` T USING (
   SELECT @dataset AS dataset,
     @partition_date AS partition_date,
     @status AS status,

@@ -44,7 +44,7 @@ Spark, orchestrates with Airflow and serves governed, analytics-ready data in Bi
                         ▼
          ┌───────────────────────────────────────────────────────────────┐
          │  BigQuery datasets: staging · curated · marts · pii_vault     │
-         │                     ops · audit                               │
+         │                     ops_audit                                │
          │  dim_customer SCD2 · fact tables · 8 versioned marts · DQ     │
          └──────────────┬───────────────────────────────────────────────┘
                         │
@@ -107,11 +107,11 @@ scripts/teardown.sh               # terraform destroy + delete generated buckets
 | Consumer | Requirement | Where implemented |
 |---|---|---|
 | Operations | Order status by region, ≤ 1 h behind source, 24×7 | Hourly DAG + `status-api` freshness; curated fact is `PROVISIONAL` until finalised |
-| Finance | Daily sales / product / region reporting complete & reconciled by 06:00 UTC; tell whether numbers are final | Daily DAG cut-off 06:00 UTC, DQ gates, `ops.partition_status`, reconciliation marts |
+| Finance | Daily sales / product / region reporting complete & reconciled by 06:00 UTC; tell whether numbers are final | Daily DAG cut-off 06:00 UTC, DQ gates, `ops_audit.partition_status`, reconciliation marts |
 | Analysts | Customer-level analysis with stable key, no raw PII | `dim_customer` (SCD2) with tokenised key; column policy tags; analyst can query marts, denied on vault |
 | Marketing | Lists only for `marketing_consent = Y` at time of use | `marts.marketing_audience` built from currently-consented SCD2 members, no PII |
 | Customer support | Look up one customer by ID; every lookup audited | `pii-lookup` Cloud Run service, IAM-only (`roles/run.invoker` on support group) + audit table |
-| Privacy / legal | Deletion within 72 h across every layer with evidence | `dags/dag_customer_deletion.py` + `scripts/deletion.py`, writes `audit.deletion_requests` evidence record |
+| Privacy / legal | Deletion within 72 h across every layer with evidence | `dags/dag_customer_deletion.py` + `scripts/deletion.py`, writes `ops_audit.deletion_requests` evidence record |
 
 **Finality policy (daily files):**
 
@@ -125,7 +125,7 @@ scripts/teardown.sh               # terraform destroy + delete generated buckets
 ## Table catalogue
 
 Datasets: `staging` (load landing), `curated` (conformed dims/facts), `marts`
-(consumer-facing), `pii_vault` (restricted raw PII), `ops` (run + DQ metadata), `audit`
+(consumer-facing), `pii_vault` (restricted raw PII), `ops_audit`
 (access + deletion evidence).
 
 | Table | Grain | Partition | Cluster | Load pattern | Why |
@@ -136,6 +136,7 @@ Datasets: `staging` (load landing), `curated` (conformed dims/facts), `marts`
 | `curated.dim_product` | 1 row per (`product_id`, `valid_from`) — SCD2 | `valid_from` | `product_id, is_current` | `MERGE` | Price/category changes; products sold before catalog exists (inferred rows) |
 | `curated.fx_rates` | 1 row per (`rate_date`, `currency`) | `rate_date` | `currency` | Append + `MERGE` | Missing-day guard for USD conversion |
 | `curated.order_reconciliation` | 1 row per `order_id` | `order_date` | `reconciliation_status` | `MERGE` | matched / mismatch / items_pending / order_pending |
+| `processed.order_customer_pit` | 1 row per `order_id` | `order_date` | `customer_token` | Partitioned Parquet overwrite | Spark point-in-time customer SCD2 join |
 | `marts.revenue_by_region_daily` | 1 row per (`order_date`, `region_code`) | `order_date` | `region_code` | Full rebuild of touched partition via SQL | Query 1 |
 | `marts.customer_order_counts_30d` | 1 row per `customer_token` | — | `customer_token` | Rebuild | Query 2 |
 | `marts.revenue_growth_daily` | 1 row per `order_date` | `order_date` | — | Rebuild | Query 3 (gap-safe) |
@@ -144,11 +145,11 @@ Datasets: `staging` (load landing), `curated` (conformed dims/facts), `marts`
 | `marts.revenue_region_pit_vs_current` | 1 row per (`month`, `region_code`) | `month` | `region_code` | Rebuild | Query 6 |
 | `marts.repeat_purchase_rate_30d` | 1 row per (`as_of_date`, `segment`) | `as_of_date` | `segment` | Rebuild | Query 7 |
 | `marts.marketing_audience` | 1 row per currently-consented `customer_token` | — | `region_code` | Rebuild | Query 8, no raw PII |
-| `ops.partition_status` | 1 row per (`dataset`, `partition_date`) | `partition_date` | `dataset` | `MERGE` (state machine) | PROVISIONAL/FINAL, refresh time, row counts, DQ result, run id |
-| `ops.dq_results` | 1 row per (run, check) | `run_date` | `check_name` | Append | DQ gate outcomes |
-| `ops.pipeline_runs` | 1 row per run | `run_date` | `dag_id` | Append/MERGE | Lineage: run IDs carried through |
-| `audit.pii_access` | 1 row per lookup | `access_date` | `caller, customer_id` | Append | Every pii-lookup call |
-| `audit.deletion_requests` | 1 row per deletion request | `request_date` | `customer_id` | Append | Evidence record |
+| `ops_audit.partition_status` | 1 row per (`dataset`, `partition_date`) | `partition_date` | `dataset` | `MERGE` (state machine) | PROVISIONAL/FINAL, refresh time, row counts, DQ result, run id |
+| `ops_audit.dq_results` | 1 row per (run, check) | `run_date` | `check_name` | Append | DQ gate outcomes |
+| `ops_audit.pipeline_runs` | 1 row per run | `run_date` | `dag_id` | Append/MERGE | Lineage: run IDs carried through |
+| `ops_audit.pii_access` | 1 row per lookup | `access_date` | `caller, customer_id` | Append | Every pii-lookup call |
+| `ops_audit.deletion_requests` | 1 row per deletion request | `request_date` | `customer_id` | Append | Evidence record |
 | `pii_vault.customer_pii` | 1 row per `customer_id` | — | `customer_id` | `MERGE` | Restricted raw PII; policy tag + data access audit logs |
 
 > Full column-level descriptions, owners and classification labels live in the
@@ -208,7 +209,7 @@ everywhere, and partition-level idempotency via MERGE on `run_id`.
 
 | Item | Amount |
 |---|---|
-| *(to be filled after live run — see `docs/evidence/spend.md`)* | $0.00 |
+| *(pending billing-account cost export — see `docs/evidence/spend.md`)* | Not captured |
 
 ## Tests
 

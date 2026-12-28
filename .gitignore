@@ -19,6 +19,8 @@ service-account*.json
 credentials*.json
 
 # Terraform
+*.tfstate
+*.tfstate.*
 infra/terraform/.terraform/
 infra/terraform/.terraform.lock.hcl
 infra/terraform/*.tfstate

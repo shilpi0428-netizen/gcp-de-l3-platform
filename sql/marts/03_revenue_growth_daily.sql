@@ -48,5 +48,4 @@ SELECT order_date,
       4
     )
   END AS growth_pct
-FROM spine
-ORDER BY order_date;
+FROM spine;

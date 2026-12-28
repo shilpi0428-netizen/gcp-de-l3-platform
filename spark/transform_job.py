@@ -79,6 +79,7 @@ from transforms import (  # noqa: E402
     apply_scd2,
     build_scd_rows,
     dedupe_latest,
+    point_in_time_customer_join,
     reconcile,
     validate_customers,
     validate_items,
@@ -111,6 +112,17 @@ class QualityThresholdError(RuntimeError):
             f"{source}: {bad}/{total} bad records ({bad / max(total, 1):.2%}) "
             f"exceeds threshold {threshold:.2%}"
         )
+
+
+class MissingFxError(RuntimeError):
+    """Required FX coverage is missing; publishing is blocked."""
+
+    def __init__(self, missing: list[dict]):
+        self.missing = missing
+        details = ", ".join(
+            f"{row['order_date']}:{row['currency']}" for row in missing[:5]
+        )
+        super().__init__(f"missing FX rates for {details}")
 
 
 @dataclass
@@ -248,6 +260,27 @@ def _replace_window(
 def _check_threshold(source: str, good: int, bad: int, threshold: float) -> None:
     if good + bad > 0 and (bad / (good + bad)) > threshold:
         raise QualityThresholdError(source, bad, good + bad, threshold)
+
+
+def _check_fx_coverage(orders: DataFrame, fx: DataFrame | None) -> None:
+    """Fail before publishing if any order date/currency lacks an FX rate."""
+    if fx is None:
+        raise MissingFxError([{"order_date": "all", "currency": "all"}])
+    required = orders.select(
+        F.to_date("created_at").alias("order_date"), "currency"
+    ).distinct()
+    available = fx.select(
+        F.to_date("rate_date").alias("order_date"), "currency"
+    ).distinct()
+    missing = required.join(
+        F.broadcast(available), ["order_date", "currency"], "left_anti"
+    )
+    rows = [
+        {"order_date": str(r["order_date"]), "currency": r["currency"]}
+        for r in missing.take(5)
+    ]
+    if rows:
+        raise MissingFxError(rows)
 
 
 # ---------------------------------------------------------------- the job ---
@@ -402,8 +435,14 @@ def run_transform(
             .withColumn("run_id", F.lit(run_id))
         )
 
+    # Missing FX is a hard publish gate. Run this before any processed output
+    # is written so a blocked run cannot publish partial data.
+    if orders_dedup is not None:
+        _check_fx_coverage(orders_dedup, fx_raw)
+
     # 7. SCD2 dimensions + PII vault rows ------------------------------------
     changed_partitions: dict[str, list[str]] = {}
+    dim_customer = None
     dim_customer_path = processed_path(cfg.processed_root, "dim_customer")
     if customers_raw is not None:
         # the latest snapshot in the window wins per customer: a full snapshot
@@ -431,6 +470,20 @@ def run_transform(
         write_overwrite(dim_customer, dim_customer_path)
         if existing is not None:
             existing.unpersist()
+
+        if orders is not None:
+            customer_pit = point_in_time_customer_join(orders, dim_customer)
+            write_partitioned_overwrite(
+                customer_pit.withColumn("run_id", F.lit(run_id)),
+                processed_path(cfg.processed_root, "order_customer_pit"),
+                "order_date",
+            )
+            changed_partitions["order_customer_pit"] = sorted(
+                {
+                    r[0].isoformat()
+                    for r in customer_pit.select("order_date").distinct().collect()
+                }
+            )
 
         vault = snap.select(
             "customer_id",
@@ -520,12 +573,6 @@ def run_transform(
 
     # 10. reconciliation ------------------------------------------------------
     if orders_dedup is not None:
-        if fx_raw is None:
-            # missing FX file must never silently produce wrong USD revenue:
-            # every order is classified ``fx_missing`` and USD totals stay NULL
-            fx_raw = spark.createDataFrame(
-                [], "rate_date date, currency string, rate_to_usd decimal(18,8)"
-            )
         orders_for_rec = orders_dedup.withColumn("order_date", F.to_date("created_at"))
         items_for_rec = items_dedup if items_dedup is not None else spark.createDataFrame(
             [],
@@ -640,6 +687,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         log.error("quality_threshold_exceeded", extra={"run_id": cfg.run_id, "source": exc.source})
         return 3
+    except MissingFxError as exc:
+        print(
+            json.dumps(
+                {
+                    "event": "missing_fx_blocked",
+                    "missing": exc.missing,
+                }
+            )
+        )
+        log.error("missing_fx_blocked", extra={"run_id": cfg.run_id})
+        return 4
     print(json.dumps({"event": "transform_complete", "result": result}, default=str))
     return 0
 

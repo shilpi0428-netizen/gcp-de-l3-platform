@@ -184,7 +184,9 @@ def record_evidence(project: str, customer_id: str, touched: dict) -> dict:
         "evidence": json.dumps(evidence),
         "requested_by": "scripts/deletion.py",
     }
-    errors = client.insert_rows_json(f"{project}.audit.deletion_requests", [row])
+    errors = client.insert_rows_json(
+        f"{project}.ops_audit.deletion_requests", [row]
+    )
     if errors:
         raise RuntimeError(f"evidence insert failed: {errors}")
     return evidence

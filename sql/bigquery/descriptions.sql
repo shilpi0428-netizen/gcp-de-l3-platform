@@ -15,39 +15,39 @@
 -- the data contract per source carries the same owner email).
 ALTER TABLE `${project}.curated.orders`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "PSEUDO"), ("contract", "orders")]
+    labels = [("owner", "data-platform-team"), ("classification", "pseudo"), ("contract", "orders")]
   );
 ALTER TABLE `${project}.curated.order_items`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "INTERNAL"), ("contract", "items")]
+    labels = [("owner", "data-platform-team"), ("classification", "internal"), ("contract", "items")]
   );
 ALTER TABLE `${project}.curated.dim_customer`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "PSEUDO"), ("contract", "customers")]
+    labels = [("owner", "data-platform-team"), ("classification", "pseudo"), ("contract", "customers")]
   );
 ALTER TABLE `${project}.curated.dim_product`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "INTERNAL"), ("contract", "products")]
+    labels = [("owner", "data-platform-team"), ("classification", "internal"), ("contract", "products")]
   );
 ALTER TABLE `${project}.curated.fx_rates`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "INTERNAL"), ("contract", "fx_rates")]
+    labels = [("owner", "data-platform-team"), ("classification", "internal"), ("contract", "fx_rates")]
   );
 ALTER TABLE `${project}.curated.order_reconciliation`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "PSEUDO"), ("contract", "orders")]
+    labels = [("owner", "data-platform-team"), ("classification", "pseudo"), ("contract", "orders")]
   );
 ALTER TABLE `${project}.curated.dim_customer_inferred`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "PSEUDO")]
+    labels = [("owner", "data-platform-team"), ("classification", "pseudo")]
   );
 ALTER TABLE `${project}.curated.dim_product_inferred`
 SET OPTIONS (
-    labels = [("owner", "data-platform-team"), ("classification", "INTERNAL")]
+    labels = [("owner", "data-platform-team"), ("classification", "internal")]
   );
 ALTER TABLE `${project}.pii_vault.customer_pii`
 SET OPTIONS (
-    labels = [("owner", "privacy-legal"), ("classification", "PII")]
+    labels = [("owner", "privacy-legal"), ("classification", "pii")]
   );
 -- Column descriptions — curated facts
 ALTER TABLE `${project}.curated.orders`

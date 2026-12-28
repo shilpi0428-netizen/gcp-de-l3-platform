@@ -25,6 +25,7 @@ from transforms import (  # noqa: E402
     apply_scd2,
     build_scd_rows,
     dedupe_latest,
+    point_in_time_customer_join,
     reconcile,
     validate_customers,
     validate_items,
@@ -231,3 +232,27 @@ def test_scd2_tracks_region_change_and_closes_previous(spark):
     assert new["is_current"] is True
     c2_versions = full.filter("customer_id = 'C2'").collect()
     assert len(c2_versions) == 1 and c2_versions[0]["is_current"] is True
+
+
+def test_point_in_time_customer_join_uses_valid_range(spark):
+    orders = spark.createDataFrame(
+        [
+            ("O1", "CT1", date(2026, 12, 5)),
+            ("O2", "CT1", date(2026, 12, 7)),
+        ],
+        "order_id string, customer_token string, order_date date",
+    )
+    dimensions = spark.createDataFrame(
+        [
+            ("CT1", "US", "retail", "Y", date(2026, 12, 1), date(2026, 12, 6)),
+            ("CT1", "UK", "vip", "N", date(2026, 12, 7), None),
+        ],
+        "customer_token string, region string, segment string, "
+        "marketing_consent string, valid_from date, valid_to date",
+    )
+    out = point_in_time_customer_join(orders, dimensions)
+    by_id = {r["order_id"]: r for r in out.collect()}
+    assert by_id["O1"]["customer_region"] == "US"
+    assert by_id["O1"]["customer_segment"] == "retail"
+    assert by_id["O2"]["customer_region"] == "UK"
+    assert by_id["O2"]["customer_consent"] == "N"

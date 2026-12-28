@@ -56,7 +56,7 @@ with dag:
                  source_run_id, run_id
           FROM `${project}.staging.orders`
           WHERE run_id IN (
-            SELECT DISTINCT run_id FROM `${project}.ops.pipeline_runs`
+            SELECT DISTINCT run_id FROM `${project}.ops_audit.pipeline_runs`
             WHERE dag_id = 'hourly_orders'
               AND DATE(started_at) = DATE('{{ logical_date.strftime('%Y-%m-%d') }}')
               AND status = 'SUCCESS'
@@ -85,7 +85,7 @@ with dag:
         sql="""
         -- Hourly DQ gate: uniqueness, not-null, ranges. Results are appended to
         -- ops.dq_results; a failure raises via assert below in the next task.
-        INSERT INTO `${project}.ops.dq_results`
+        INSERT INTO `${project}.ops_audit.dq_results`
           (run_date, run_id, dag_id, check_name, dataset, partition_date,
            status, metric_value, threshold, details, checked_at)
         SELECT
@@ -103,7 +103,7 @@ with dag:
         FROM `${project}.curated.orders`
         WHERE order_date = DATE('{{ logical_date.strftime('%Y-%m-%d') }}');
 
-        INSERT INTO `${project}.ops.dq_results`
+        INSERT INTO `${project}.ops_audit.dq_results`
           (run_date, run_id, dag_id, check_name, dataset, partition_date,
            status, metric_value, threshold, details, checked_at)
         SELECT
@@ -128,7 +128,7 @@ with dag:
           IF(COUNTIF(status = 'FAIL') > 0,
              ERROR('DQ gate failed for hourly_orders'),
              'dq gate passed') AS result
-        FROM `${project}.ops.dq_results`
+        FROM `${project}.ops_audit.dq_results`
         WHERE dag_id = 'hourly_orders'
           AND run_id = '{{ run_id }}'
           AND run_date = DATE('{{ logical_date.strftime('%Y-%m-%d') }}');
@@ -141,7 +141,7 @@ with dag:
         sql="""
         -- The hourly path always publishes PROVISIONAL; only the daily finance
         -- DAG promotes a day to FINAL after files arrive + DQ gates pass.
-        MERGE `${project}.ops.partition_status` T
+        MERGE `${project}.ops_audit.partition_status` T
         USING (
           SELECT
             'orders' AS dataset,
@@ -151,7 +151,7 @@ with dag:
             (SELECT COUNT(*) FROM `${project}.curated.orders`
              WHERE order_date = DATE('{{ logical_date.strftime('%Y-%m-%d') }}')) AS row_count,
             (SELECT IF(COUNTIF(status='FAIL') = 0, 'PASS', 'FAIL')
-             FROM `${project}.ops.dq_results`
+             FROM `${project}.ops_audit.dq_results`
              WHERE dag_id = 'hourly_orders'
                AND run_id = '{{ run_id }}') AS dq_status,
             '{{ run_id }}' AS run_id,
@@ -183,7 +183,7 @@ with dag:
         task_id="record_pipeline_run",
         dag=dag,
         sql="""
-        INSERT INTO `${project}.ops.pipeline_runs`
+        INSERT INTO `${project}.ops_audit.pipeline_runs`
           (run_id, dag_id, task_id, dataset, partition_date, status,
            started_at, finished_at, log_url)
         VALUES

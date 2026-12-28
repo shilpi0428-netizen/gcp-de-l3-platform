@@ -92,7 +92,7 @@ class StatusRepository:
 
     project_id: str
     location: str = "US"
-    table: str = "ops.partition_status"
+    table: str = "ops_audit.partition_status"
 
     def __post_init__(self) -> None:
         self._client = None

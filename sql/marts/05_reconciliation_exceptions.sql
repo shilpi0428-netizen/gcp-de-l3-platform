@@ -19,6 +19,7 @@ CREATE OR REPLACE TABLE `${project}.marts.reconciliation_exceptions` PARTITION B
     FROM `${project}.curated.order_reconciliation` r
     WHERE r.reconciliation_status = 'mismatch'
       AND r.order_date BETWEEN @start_date AND @end_date
+      AND r.order_date <= DATE_SUB(@run_date, INTERVAL @grace_days DAY)
   ),
   order_without_items AS (
     SELECT r.order_date AS event_date,
@@ -82,6 +83,4 @@ SELECT @run_date,
   difference,
   status,
   in_grace
-FROM items_without_order
-ORDER BY exception_type,
-  order_id;
+FROM items_without_order;

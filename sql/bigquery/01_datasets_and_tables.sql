@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS `${project}.curated.dim_customer` (
   valid_to DATE,
   is_current BOOL NOT NULL,
   run_id STRING
-) PARTITION BY RANGE_BUCKET(valid_from, GENERATE_ARRAY(2024, 2040, 1)) CLUSTER BY customer_token,
+) PARTITION BY valid_from CLUSTER BY customer_token,
 is_current OPTIONS (
   description = 'Customer SCD2 dimension. Grain: 1 row per (customer_token, valid_from). Partition: range on valid_from (year bucket). Cluster: customer_token, is_current. Load: MERGE inserts new version + closes previous (valid_to, is_current=false) when region/segment/consent changes. Inferred members (customers seen in orders before the snapshot) are inserted as is_current rows and fixed up when the snapshot arrives. Tokenised key only — no raw PII.'
 );
@@ -87,7 +87,7 @@ CREATE TABLE IF NOT EXISTS `${project}.curated.dim_customer_inferred` (
   valid_from DATE NOT NULL,
   is_current BOOL NOT NULL,
   run_id STRING
-) PARTITION BY RANGE_BUCKET(valid_from, GENERATE_ARRAY(2024, 2040, 1)) CLUSTER BY customer_token OPTIONS (
+) PARTITION BY valid_from CLUSTER BY customer_token OPTIONS (
   description = 'Inferred customer members — customer_tokens seen in orders before the customer snapshot arrived. Grain: 1 row per (customer_token, valid_from). Fixed up (removed from inferred, added to dim_customer as a real member) when the snapshot arrives.'
 );
 -- dim_product: SCD2. 1 row per (product_id, valid_from).
@@ -100,7 +100,7 @@ CREATE TABLE IF NOT EXISTS `${project}.curated.dim_product` (
   valid_to DATE,
   is_current BOOL NOT NULL,
   run_id STRING
-) PARTITION BY RANGE_BUCKET(valid_from, GENERATE_ARRAY(2024, 2040, 1)) CLUSTER BY product_id,
+) PARTITION BY valid_from CLUSTER BY product_id,
 is_current OPTIONS (
   description = 'Product SCD2 dimension. Grain: 1 row per (product_id, valid_from). Partition: range on valid_from (year bucket). Cluster: product_id, is_current. Load: MERGE on price/category change; inferred (placeholder) rows for products sold before the weekly catalog arrives, fixed up when the catalog snapshot arrives.'
 );
@@ -305,4 +305,78 @@ CREATE TABLE IF NOT EXISTS `${project}.audit.deletion_requests` (
   requested_by STRING
 ) PARTITION BY DATE(requested_at) CLUSTER BY customer_id OPTIONS (
   description = 'Deletion request evidence record: who requested, when, which layer rows were removed or unlinked, and what remains temporarily (BigQuery time travel 7 days, GCS object versions if enabled). Partition: DATE(requested_at). Load: append/MERGE on request_id.'
+);
+
+-- --------------------------------------------------------------- ops_audit
+-- Combined dataset required by status-api and pii-lookup. The pipeline
+-- writes to these tables directly, so no cross-dataset view or sync is needed.
+CREATE TABLE IF NOT EXISTS `${project}.ops_audit.partition_status` (
+  dataset STRING NOT NULL,
+  partition_date DATE NOT NULL,
+  status STRING NOT NULL,
+  last_refresh_at TIMESTAMP NOT NULL,
+  row_count INT64,
+  dq_status STRING,
+  run_id STRING,
+  pipeline_run STRING,
+  freshness_sla_seconds INT64,
+  last_refreshed_by STRING
+) PARTITION BY partition_date CLUSTER BY dataset OPTIONS (
+  description = 'Combined operational metadata: one row per (dataset, partition_date), PROVISIONAL/FINAL status, row count, DQ result and run ID.'
+);
+CREATE TABLE IF NOT EXISTS `${project}.ops_audit.dq_results` (
+  run_date DATE NOT NULL,
+  run_id STRING,
+  dag_id STRING,
+  check_name STRING NOT NULL,
+  dataset STRING NOT NULL,
+  partition_date DATE,
+  status STRING NOT NULL,
+  metric_value NUMERIC(18, 4),
+  threshold NUMERIC(18, 4),
+  details STRING,
+  checked_at TIMESTAMP
+) PARTITION BY run_date CLUSTER BY check_name, dataset OPTIONS (
+  description = 'Combined DQ results, one row per (run, check).'
+);
+CREATE TABLE IF NOT EXISTS `${project}.ops_audit.pipeline_runs` (
+  run_id STRING NOT NULL,
+  dag_id STRING,
+  task_id STRING,
+  dataset STRING,
+  partition_date DATE,
+  status STRING,
+  started_at TIMESTAMP,
+  finished_at TIMESTAMP,
+  spark_run_id STRING,
+  extractor_run_id STRING,
+  bq_job_id STRING,
+  log_url STRING,
+  details STRING
+) PARTITION BY DATE(started_at) CLUSTER BY dag_id, status OPTIONS (
+  description = 'Combined pipeline lineage records for extractor, Spark, BigQuery and marts.'
+);
+CREATE TABLE IF NOT EXISTS `${project}.ops_audit.pii_access` (
+  logged_at TIMESTAMP NOT NULL,
+  caller_email STRING,
+  caller_subject STRING,
+  customer_id STRING,
+  outcome STRING NOT NULL,
+  reason STRING,
+  request_id STRING
+) PARTITION BY DATE(logged_at) CLUSTER BY caller_email, customer_id OPTIONS (
+  description = 'PII lookup audit trail: who, when, customer ID, outcome and request ID.'
+);
+CREATE TABLE IF NOT EXISTS `${project}.ops_audit.deletion_requests` (
+  request_id STRING NOT NULL,
+  customer_id STRING NOT NULL,
+  customer_token STRING,
+  requested_at TIMESTAMP NOT NULL,
+  completed_at TIMESTAMP,
+  status STRING NOT NULL,
+  layers STRING,
+  evidence STRING,
+  requested_by STRING
+) PARTITION BY DATE(requested_at) CLUSTER BY customer_id OPTIONS (
+  description = 'Customer deletion evidence, including per-layer cleanup and residual retention.'
 );

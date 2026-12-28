@@ -32,7 +32,4 @@ SELECT month,
   product_id,
   revenue_usd
 FROM ranked
-WHERE rank <= 10
-ORDER BY month,
-  rank,
-  product_id;
+WHERE rank <= 10;

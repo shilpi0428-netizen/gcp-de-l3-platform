@@ -24,6 +24,9 @@ PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
 REGION="${REGION:-us-central1}"
 NAME_PREFIX="${NAME_PREFIX:-ecom-l3}"
 ENVIRONMENT="${ENVIRONMENT:-dev}"
+IMAGE_TAG="${IMAGE_TAG:-$(git -C "${ROOT}" rev-parse HEAD)}"
+BILLING_ACCOUNT_ID="${BILLING_ACCOUNT_ID:-}"
+ALERT_EMAIL="${ALERT_EMAIL:-}"
 TF_DIR="${ROOT}/infra/terraform"
 STATE_BUCKET="${TF_STATE_BUCKET:-${PROJECT_ID}-tf-state}"
 
@@ -66,6 +69,9 @@ terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="region=${REGION}" \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
+  -var="image_tag=${IMAGE_TAG}" \
+  -var="billing_account=${BILLING_ACCOUNT_ID}" \
+  -var="alert_email=${ALERT_EMAIL}" \
   -var="create_cloud_run_services=${CREATE_CLOUD_RUN}" \
   -var="enable_monitoring_alerts=false" \
   ${TERRAFORM_EXTRA_VARS:-}
@@ -98,12 +104,12 @@ build_push() {
     gcloud builds submit "${context}" \
       --project "${PROJECT_ID}" \
       --config "${ROOT}/scripts/cloudbuild-bq-loader.yaml" \
-      --substitutions "_IMAGE=${REGISTRY}/${name}:latest" \
+      --substitutions "_IMAGE=${REGISTRY}/${name}:${IMAGE_TAG}" \
       --timeout=1200s --quiet >/dev/null
   else
     gcloud builds submit "${context}" \
       --project "${PROJECT_ID}" \
-      --tag "${REGISTRY}/${name}:latest" \
+      --tag "${REGISTRY}/${name}:${IMAGE_TAG}" \
       --timeout=1200s --quiet >/dev/null
   fi
 }
@@ -123,9 +129,17 @@ terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="region=${REGION}" \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
+  -var="image_tag=${IMAGE_TAG}" \
+  -var="billing_account=${BILLING_ACCOUNT_ID}" \
+  -var="alert_email=${ALERT_EMAIL}" \
   -var="create_cloud_run_services=true" \
   -var="enable_monitoring_alerts=true" \
   ${TERRAFORM_EXTRA_VARS:-}
+
+# Apply BigQuery DDL as a script. The google_bigquery_job provider cannot
+# omit createDisposition/writeDisposition for multi-statement scripts.
+echo "==> [5b/8] Apply BigQuery DDL"
+"${ROOT}/scripts/apply_sql.sh" "${PROJECT_ID}"
 
 # 6. Secrets (replace Terraform placeholders, but do not rotate real secrets)
 echo "==> [6/8] Secrets"

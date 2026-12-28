@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS `${project}.curated.dim_product_inferred` (
   is_current BOOL NOT NULL,
   run_id     STRING
 )
-PARTITION BY RANGE_BUCKET(valid_from, GENERATE_ARRAY(2024, 2040, 1))
+PARTITION BY valid_from
 CLUSTER BY product_id
 OPTIONS (
   description = 'Inferred product members — product_ids seen in order items before the weekly catalog snapshot arrived. Grain: 1 row per (product_id, valid_from). Removed when the catalog snapshot resolves them into curated.dim_product.'

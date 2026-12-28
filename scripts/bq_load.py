@@ -147,7 +147,7 @@ def _record_dq_failure(
 ) -> None:
     gateway.query(
         f"""
-        INSERT INTO `{project}.ops.dq_results`
+        INSERT INTO `{project}.ops_audit.dq_results`
           (run_date, run_id, dag_id, check_name, dataset, partition_date,
            status, metric_value, threshold, details, checked_at)
         VALUES (
@@ -339,7 +339,7 @@ def _processed_dataset_for(staging_table: str) -> str:
 
 def _partition_status_sql(project: str) -> str:
     return f"""
-MERGE `{project}.ops.partition_status` T
+MERGE `{project}.ops_audit.partition_status` T
 USING (
   SELECT @dataset AS dataset, DATE(@partition_date) AS partition_date,
          @status AS status, CURRENT_TIMESTAMP() AS last_refresh_at,

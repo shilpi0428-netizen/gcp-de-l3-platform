@@ -200,13 +200,13 @@ with dag:
         sql="""
         -- Promote the day to FINAL when the items file is present and the DQ
         -- gates for this run passed; otherwise keep/set PROVISIONAL.
-        MERGE `${project}.ops.partition_status` T
+        MERGE `${project}.ops_audit.partition_status` T
         USING (
           SELECT
             'order_items' AS dataset,
             DATE('{{ ds }}') AS partition_date,
             CASE WHEN EXISTS (
-              SELECT 1 FROM `${project}.ops.dq_results` D
+              SELECT 1 FROM `${project}.ops_audit.dq_results` D
               WHERE D.run_id = '{{ run_id }}' AND D.status = 'FAIL'
             ) THEN 'PROVISIONAL'
             WHEN '{{ ti.xcom_pull(task_ids='items_arrived_before_cutoff') }}' = 'spark_transform'
@@ -215,7 +215,7 @@ with dag:
             (SELECT COUNT(*) FROM `${project}.curated.order_items`
              WHERE order_date = DATE('{{ ds }}')) AS row_count,
             CASE WHEN EXISTS (
-              SELECT 1 FROM `${project}.ops.dq_results` D
+              SELECT 1 FROM `${project}.ops_audit.dq_results` D
               WHERE D.run_id = '{{ run_id }}' AND D.status = 'FAIL'
             ) THEN 'FAIL' ELSE 'PASS' END AS dq_status,
             '{{ run_id }}' AS run_id,
@@ -243,7 +243,7 @@ with dag:
         task_id="record_pipeline_run",
         dag=dag,
         sql="""
-        INSERT INTO `${project}.ops.pipeline_runs`
+        INSERT INTO `${project}.ops_audit.pipeline_runs`
           (run_id, dag_id, task_id, dataset, partition_date, status,
            started_at, finished_at, log_url)
         VALUES
@@ -306,7 +306,7 @@ with dag:
         task_id="publish_late_items_final",
         dag=dag,
         sql="""
-        MERGE `${project}.ops.partition_status` T
+        MERGE `${project}.ops_audit.partition_status` T
         USING (
           SELECT 'order_items' AS dataset,
                  DATE('{{ ds }}') AS partition_date,

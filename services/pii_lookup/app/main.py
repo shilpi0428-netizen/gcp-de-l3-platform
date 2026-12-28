@@ -70,7 +70,7 @@ class AuditRepository:
 
     def write(self, record: dict) -> None:
         errors = self._bq().insert_rows_json(
-            f"{self.project_id}.audit.pii_access",
+            f"{self.project_id}.ops_audit.pii_access",
             [
                 {
                     "logged_at": record["logged_at"],

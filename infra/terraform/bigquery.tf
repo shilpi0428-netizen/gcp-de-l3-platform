@@ -11,6 +11,7 @@ locals {
     pii_vault = { location = "US", description = "Restricted PII vault: raw contact details; policy tag + data access audit logs; pii-lookup only." }
     ops       = { location = "US", description = "Pipeline metadata: partition status, DQ results, pipeline runs (lineage)." }
     audit     = { location = "US", description = "Audit: PII access trail and deletion-request evidence records." }
+    ops_audit = { location = "US", description = "Combined operational metadata and audit tables for status-api and pii-lookup." }
   }
 }
 
@@ -151,29 +152,3 @@ resource "google_bigquery_table" "pii_vault" {
   ]
 }
 
-# -----------------------------------------------------------------------------
-# Table-level column descriptions + policy tags via BigQuery (google_bigquery_job
-# loads sql/bigquery/01_datasets_and_tables.sql). Descriptions live in a
-# separate metadata script so every curated/mart column has a description,
-# owner and classification label (brief §7 governance).
-# -----------------------------------------------------------------------------
-resource "google_bigquery_job" "ddl" {
-  job_id   = "${var.name_prefix}-ddl-${substr(sha1("${file("${path.module}/../../sql/bigquery/01_datasets_and_tables.sql")}${file("${path.module}/../../sql/bigquery/00_staging_tables.sql")}"), 0, 10)}"
-  project  = var.project_id
-  location = "US"
-
-  query {
-    query = join("\n", [
-      replace(file("${path.module}/../../sql/bigquery/00_staging_tables.sql"), "$${project}", "${var.project_id}"),
-      replace(file("${path.module}/../../sql/bigquery/01_datasets_and_tables.sql"), "$${project}", "${var.project_id}"),
-    ])
-    use_legacy_sql     = false
-    create_disposition = "CREATE_IF_NEEDED"
-    write_disposition  = "WRITE_EMPTY"
-  }
-
-  depends_on = [
-    google_bigquery_dataset.dataset,
-    google_bigquery_table.pii_vault,
-  ]
-}

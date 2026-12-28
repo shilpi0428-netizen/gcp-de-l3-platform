@@ -36,5 +36,4 @@ SELECT @run_date AS as_of_date,
     4
   ) AS repeat_rate
 FROM with_segment
-GROUP BY segment
-ORDER BY segment;
+GROUP BY segment;

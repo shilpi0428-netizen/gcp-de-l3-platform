@@ -2,8 +2,9 @@
 
 ## Airflow: Cloud Composer vs self-hosted
 
-**Choice: Cloud Composer (2/3, `ENVIRONMENT_SIZE_SMALL`), with an option to
-skip it (`enable_composer=false`).**
+**Choice: Cloud Composer (2/3, `ENVIRONMENT_SIZE_SMALL`), with a
+self-hosted Docker/VM option at
+`infra/self-hosted-airflow/docker-compose.yaml`.**
 
 | | Cloud Composer | Self-hosted (VM + docker-compose) |
 |---|---|---|
@@ -14,10 +15,10 @@ skip it (`enable_composer=false`).**
 
 For a 24×7 platform a managed Airflow is the operability choice; the cost is
 controlled by pausing the environment when idle (`scripts/pause_composer.sh`)
-and the $50 budget alert. If the trial budget is tight, set
-`enable_composer=false` and run the same DAGs on a single Compute Engine VM
-(`docker-compose` with `apache/airflow:2.10.5`); the DAGs are provider-based
-and do not depend on Composer.
+and the $50 budget alert. For faster iteration, use the self-hosted compose
+file with `docker compose up`; it uses the same provider-based DAGs and
+mounts `dags/`, `sql/`, and `scripts/`. Export the GCP project/bucket variables
+and Airflow Fernet/webserver secrets before starting.
 
 ## Spark: Dataproc Serverless
 
@@ -32,8 +33,10 @@ runs locally against a `local[1]` Spark session in the unit/integration tests.
   (`xxhash64(order_id) % 16`) so the shuffle spreads evenly. Customer,
   product and FX dimensions are small (< 1 GB) and joined with a broadcast
   (Spark's automatic broadcast threshold 10 MB, or explicit `F.broadcast`).
-- **Point-in-time SCD2 join**: `dim_customer` is small — broadcast it and join
+- **Point-in-time SCD2 join**: `dim_customer` is broadcast in Spark and joined
   on `customer_token` with `order_date BETWEEN valid_from AND valid_to`.
+  The result is written to `processed/order_customer_pit`; the BigQuery mart
+  repeats the same range join for consumer-facing point-in-time reporting.
 - **Partitions**: daily `order_date` for facts (matches the consumer queries
   and the lookback window); `RANGE_BUCKET(valid_from, year)` for SCD2 dims;
   `rate_date` for FX. Raw JSON is hourly-foldered (the immutable audit layer).

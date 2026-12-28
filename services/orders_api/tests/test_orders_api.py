@@ -142,3 +142,35 @@ def test_background_creation_adds_new_orders():
     assert created == 3
     assert store.count() == 3
     assert store.get("ORD-0000001") is not None
+
+
+def test_background_mutation_log_uses_non_reserved_extra(monkeypatch):
+    class OnePassEvent:
+        def __init__(self):
+            self.calls = 0
+
+        def wait(self, _timeout):
+            self.calls += 1
+            return self.calls > 1
+
+    state = AppState.__new__(AppState)
+    state.settings = Settings(
+        mutation_interval_seconds=0,
+        mutation_batch_size=1,
+        create_batch_size=1,
+    )
+    state.store = OrderStore()
+    state.store.create_order("ORD-X", "CUST-1")
+    state._stop = OnePassEvent()
+
+    captured = {}
+
+    def capture(message, extra=None):
+        captured["message"] = message
+        captured["extra"] = extra
+
+    monkeypatch.setattr("app.main.log.info", capture)
+    state._mutate_loop()
+
+    assert captured["message"] == "background_mutation"
+    assert captured["extra"]["created_count"] == 1

@@ -124,7 +124,7 @@ WHERE order_date = @partition_date
 HAVING metric_value > 0;
 -- 10. Freshness: the partition must have been refreshed within its SLA
 SELECT 'freshness',
-  'ops.partition_status',
+  'ops_audit.partition_status',
   @partition_date,
   TIMESTAMP_DIFF(
     CURRENT_TIMESTAMP(),
@@ -132,7 +132,7 @@ SELECT 'freshness',
     SECOND
   ),
   @freshness_sla_seconds
-FROM `${project}.ops.partition_status`
+FROM `${project}.ops_audit.partition_status`
 WHERE dataset = 'orders'
   AND partition_date = @partition_date
 HAVING metric_value > threshold;
@@ -140,7 +140,7 @@ HAVING metric_value > threshold;
 --     7-day average (ignores days with no history yet)
 WITH history AS (
   SELECT AVG(row_count) AS avg_rows
-  FROM `${project}.ops.partition_status`
+  FROM `${project}.ops_audit.partition_status`
   WHERE dataset = 'orders'
     AND partition_date BETWEEN DATE_SUB(@partition_date, INTERVAL 7 DAY)
     AND DATE_SUB(@partition_date, INTERVAL 1 DAY)

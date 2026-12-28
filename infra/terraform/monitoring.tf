@@ -15,7 +15,9 @@ resource "google_billing_budget" "monthly" {
   display_name    = "${var.name_prefix}-monthly-budget-${var.budget_amount_usd}usd"
 
   budget_filter {
-    projects = ["projects/${var.project_id}"]
+    projects = [
+      "projects/${var.project_number != "" ? var.project_number : var.project_id}"
+    ]
   }
 
   amount {
