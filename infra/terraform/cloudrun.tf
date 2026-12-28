@@ -32,10 +32,11 @@ resource "google_artifact_registry_repository" "platform" {
 
 # --------------------------------------------------------------- orders-api ---
 resource "google_cloud_run_v2_service" "orders_api" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-orders-api"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-orders-api"
+  deletion_protection = false
 
   template {
     service_account = local.sa_orders_api
@@ -100,10 +101,11 @@ resource "google_cloud_run_v2_service" "orders_api" {
 
 # ---------------------------------------------------------------- status-api --
 resource "google_cloud_run_v2_service" "status_api" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-status-api"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-status-api"
+  deletion_protection = false
 
   template {
     service_account = local.sa_status_api
@@ -126,10 +128,11 @@ resource "google_cloud_run_v2_service" "status_api" {
 
 # ---------------------------------------------------------------- pii-lookup --
 resource "google_cloud_run_v2_service" "pii_lookup" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-pii-lookup"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-pii-lookup"
+  deletion_protection = false
 
   template {
     service_account = local.sa_pii_lookup
@@ -160,10 +163,11 @@ resource "google_cloud_run_v2_service" "pii_lookup" {
 
 # ---------------------------------------------------------- file-generator ---
 resource "google_cloud_run_v2_job" "file_generator" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-file-generator"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-file-generator"
+  deletion_protection = false
 
   template {
     template {
@@ -201,10 +205,11 @@ resource "google_cloud_run_v2_job" "file_generator" {
 
 # --------------------------------------------------------- orders-extractor --
 resource "google_cloud_run_v2_job" "orders_extractor" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-orders-extractor"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-orders-extractor"
+  deletion_protection = false
 
   template {
     template {
@@ -250,10 +255,11 @@ resource "google_cloud_run_v2_job" "orders_extractor" {
 
 # -------------------------------------------------------------- bq-loader ----
 resource "google_cloud_run_v2_job" "bq_loader" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-bq-loader"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-bq-loader"
+  deletion_protection = false
 
   template {
     template {
@@ -280,10 +286,11 @@ resource "google_cloud_run_v2_job" "bq_loader" {
 
 # ---------------------------------------------------------------- deletion-worker ---
 resource "google_cloud_run_v2_job" "deletion_worker" {
-  count    = var.create_cloud_run_services ? 1 : 0
-  project  = var.project_id
-  location = var.region
-  name     = "${var.name_prefix}-deletion-worker"
+  count               = var.create_cloud_run_services ? 1 : 0
+  project             = var.project_id
+  location            = var.region
+  name                = "${var.name_prefix}-deletion-worker"
+  deletion_protection = false
 
   template {
     template {

@@ -53,12 +53,18 @@ bucket = "${STATE_BUCKET}"
 prefix = "ecommerce-platform"
 EOF
 terraform -chdir="${TF_DIR}" init -reconfigure -backend-config=backend.hcl
+
+CREATE_CLOUD_RUN=false
+if gcloud run services describe "${NAME_PREFIX}-orders-api" \
+  --region "${REGION}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+  CREATE_CLOUD_RUN=true
+fi
 terraform -chdir="${TF_DIR}" apply -auto-approve \
   -var="project_id=${PROJECT_ID}" \
   -var="region=${REGION}" \
   -var="name_prefix=${NAME_PREFIX}" \
   -var="environment=${ENVIRONMENT}" \
-  -var="create_cloud_run_services=false" \
+  -var="create_cloud_run_services=${CREATE_CLOUD_RUN}" \
   -var="enable_monitoring_alerts=false" \
   ${TERRAFORM_EXTRA_VARS:-}
 

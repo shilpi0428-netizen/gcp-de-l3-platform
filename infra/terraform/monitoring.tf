@@ -183,7 +183,7 @@ resource "google_monitoring_alert_policy" "freshness_slo_breach" {
       threshold_value = 3600
       aggregations {
         alignment_period   = "300s"
-        per_series_aligner = "ALIGN_MAX"
+        per_series_aligner = "ALIGN_PERCENTILE_99"
       }
     }
   }

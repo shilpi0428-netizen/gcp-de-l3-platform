@@ -9,7 +9,8 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir \
     "fastapi>=0.115" "uvicorn[standard]>=0.30" "pydantic>=2.7" \
-    "google-cloud-secret-manager>=2.20" "faker>=25"
+    "google-cloud-secret-manager>=2.20" "google-cloud-storage>=2.16" \
+    "faker>=25"
 
 COPY app ./app
 
