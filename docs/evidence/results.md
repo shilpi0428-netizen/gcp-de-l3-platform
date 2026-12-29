@@ -24,4 +24,6 @@ Generated 2026-12-29T03:18:10Z by `scripts/collect_evidence.py`.
 | 11. Analyst queries vault / support pii-lookup | `services/pii_lookup/tests/test_pii_lookup.py` | pass |
 | 12. Deletion request | `scripts/deletion.py` (dry-run plan) | see docs/runbook.md §6 | manual |
 
-Live GCP evidence (query results, screenshots, log excerpts) is captured on the deployed project and described in `docs/evidence/scenarios.md`.
+Live GCP evidence (query results, screenshots, log excerpts) is pending. The automated
+tests above are reproducible local evidence; run the 12 scenarios in
+`docs/evidence/scenarios.md` and save live captures under `docs/evidence/`.
