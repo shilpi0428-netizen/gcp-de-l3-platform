@@ -46,7 +46,7 @@ resource "google_cloud_run_v2_service" "orders_api" {
 
       env {
         name  = "ORDERS_API_SECRET"
-        value = google_secret_manager_secret.orders_api_token.secret_id
+        value = google_secret_manager_secret.orders_api_token.id
       }
       env {
         name  = "ORDERS_DATASET_BUCKET"
@@ -237,7 +237,7 @@ resource "google_cloud_run_v2_job" "orders_extractor" {
         }
         env {
           name  = "ORDERS_API_TOKEN_SECRET"
-          value = google_secret_manager_secret.orders_api_token.secret_id
+          value = google_secret_manager_secret.orders_api_token.id
         }
         env {
           name  = "ORDERS_RAW_BUCKET"

@@ -15,6 +15,7 @@ import json
 import os
 import random
 from dataclasses import dataclass
+from typing import Optional
 from datetime import date, datetime, time, timedelta, timezone
 
 from faker import Faker
@@ -71,7 +72,7 @@ class LandingSink:
         prefix = self.cfg.landing_prefix.strip("/")
         return f"{prefix}/{object_name}" if prefix else object_name
 
-    def write_bytes(self, object_name: str, data: bytes) -> str:
+    def write_bytes(self, object_name: str, data: bytes, content_type: Optional[str] = None) -> str:
         full = self._full_name(object_name)
         if self.cfg.local_output_dir:
             target = os.path.join(self.cfg.local_output_dir, full)
@@ -83,7 +84,7 @@ class LandingSink:
             return full
         bucket = self._gcs()
         tmp_blob = bucket.blob(full + ".tmp")
-        tmp_blob.upload_from_string(data)
+        tmp_blob.upload_from_string(data, content_type=content_type or "application/octet-stream")
         # Copy to the final name only once the whole body is uploaded, so
         # readers never observe a partial object.
         bucket.copy_blob(tmp_blob, bucket, new_name=full)
@@ -106,7 +107,7 @@ class LandingSink:
             count += 1
         data = buf.getvalue().encode("utf-8")
         checksum = hashlib.sha256(data).hexdigest()
-        path = self.write_bytes(object_name, data)
+        path = self.write_bytes(object_name, data, content_type="text/csv; charset=utf-8")
         marker = {
             "path": path,
             "row_count": count,
@@ -117,14 +118,28 @@ class LandingSink:
         marker_path = self.write_bytes(
             f"{object_name}._SUCCESS",
             json.dumps(marker, sort_keys=True).encode("utf-8"),
+            content_type="application/json; charset=utf-8",
         )
         return FileRef(object_name, path, count, checksum), marker_path
 
-    def write_json(self, object_name: str, payload: dict) -> FileRef:
+    def write_json(self, object_name: str, payload: dict) -> tuple[FileRef, str]:
         data = json.dumps(payload, indent=2, sort_keys=True).encode("utf-8")
-        path = self.write_bytes(object_name, data)
-        return FileRef(
-            object_name, path, len(payload), hashlib.sha256(data).hexdigest()
+        checksum = hashlib.sha256(data).hexdigest()
+        path = self.write_bytes(object_name, data, content_type="application/json; charset=utf-8")
+        marker = {
+            "path": path,
+            "row_count": len(payload),
+            "checksum": f"sha256:{checksum}",
+            "bytes": len(data),
+        }
+        marker_path = self.write_bytes(
+            f"{object_name}._SUCCESS",
+            json.dumps(marker, sort_keys=True).encode("utf-8"),
+            content_type="application/json; charset=utf-8",
+        )
+        return (
+            FileRef(object_name, path, len(payload), checksum),
+            marker_path,
         )
 
 
@@ -410,11 +425,13 @@ def run_file_generator(
         )
         written.extend([ref.path, marker])
 
-    # fx rates (JSON) daily; occasionally missing for a day.
+    # fx rates (JSON) daily; occasionally missing for a day. Include the
+    # ``_SUCCESS`` marker so consumers only read complete, checksummed files.
     if rng.random() >= cfg.fx_missing_probability:
-        written.append(
-            sink.write_json(f"fx/fx_{day.isoformat()}.json", gen.fx_rates(day)).path
+        fx_ref, fx_marker = sink.write_json(
+            f"fx/fx_{day.isoformat()}.json", gen.fx_rates(day)
         )
+        written.extend([fx_ref.path, fx_marker])
 
     if not quiet:
         print(

@@ -13,4 +13,4 @@ RUN pip install --no-cache-dir \
 COPY app ./app
 
 # Cloud Run job runs the module; args come from the job definition.
-CMD ["python", "-m", "app.generator"]
+ENTRYPOINT ["python", "-m", "app.generator"]

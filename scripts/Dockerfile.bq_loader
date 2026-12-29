@@ -14,4 +14,4 @@ COPY scripts/deletion.py /app/scripts/deletion.py
 COPY sql /app/sql
 
 ENV PYTHONPATH=/app
-CMD ["python", "scripts/bq_load.py"]
+ENTRYPOINT ["python", "scripts/bq_load.py"]

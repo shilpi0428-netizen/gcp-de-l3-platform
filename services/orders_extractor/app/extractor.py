@@ -113,6 +113,28 @@ class OrdersExtractor:
     def _prefix(self, run_id: str) -> str:
         return f"{self.cfg.raw_prefix.strip('/')}/{run_id}"
 
+    def _resolve_identity_token(self) -> str:
+        """Return a Google OIDC identity token for the Cloud Run gateway.
+
+        The token audience must be the target Cloud Run service URL. This is
+        used in ``X-Serverless-Authorization`` so Cloud Run IAM authenticates
+        the caller while the shared API token stays in ``Authorization`` for
+        the FastAPI application.
+        """
+        if not self.cfg.api_base_url.startswith("https://"):
+            return ""
+        try:
+            import google.auth.transport.requests
+            from google.oauth2 import id_token
+
+            return id_token.fetch_id_token(
+                google.auth.transport.requests.Request(),
+                audience=self.cfg.api_base_url.rstrip("/"),
+            )
+        except Exception:  # pragma: no cover - locally/no metadata server
+            log.debug("identity_token_unavailable", exc_info=True)
+        return ""
+
     def _resolve_token(self) -> str:
         """Bearer token: Secret Manager in GCP, env var locally."""
         if self.cfg.api_token_secret:
@@ -212,10 +234,18 @@ class OrdersExtractor:
                 capacity=max(1.0, self.cfg.client_rate_limit_rps),
                 sleep=self._sleep,
             )
+        # In GCP the Cloud Run gateway authenticates the caller with an OIDC
+        # identity token (attached identity), while the orders-api contract
+        # also requires the shared API token as Authorization: Bearer <token>.
+        # Send the API token in Authorization and the identity token in
+        # X-Serverless-Authorization; locally both are the same env token.
+        identity_token = self._resolve_identity_token()
         headers = {
             "Authorization": f"Bearer {token}",
             "X-Correlation-Id": run_id,
         }
+        if identity_token:
+            headers["X-Serverless-Authorization"] = f"Bearer {identity_token}"
 
         def on_retry(attempt: int, delay: float, error: str) -> None:
             nonlocal retries

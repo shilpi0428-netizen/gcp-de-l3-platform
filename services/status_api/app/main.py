@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -109,11 +110,19 @@ class StatusRepository:
     def get_partition(self, dataset: str, partition_date: str) -> dict | None:
         from google.cloud import bigquery
 
+        # Allow the status-api to serve the canonical ``ops_audit`` table used
+        # by the pipeline while keeping the documented ``ops`` alias testable.
+        table = self.table
+        value = self.project_id
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", value) or not re.fullmatch(
+            r"[A-Za-z0-9_.]+", table
+        ):
+            raise ValueError("invalid BigQuery dataset/table identifier")
         query = f"""
             SELECT dataset, CAST(partition_date AS STRING) AS partition_date, status,
                    FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', last_refresh_at) AS last_refresh_at,
                    row_count, dq_status, run_id
-            FROM `{self.project_id}.{self.table}`
+            FROM `{value}.{table}`
             WHERE dataset = @dataset AND partition_date = DATE(@partition_date)
             LIMIT 1
         """
@@ -131,11 +140,17 @@ class StatusRepository:
     def latest_partition(self, dataset: str) -> dict | None:
         from google.cloud import bigquery
 
+        table = self.table
+        value = self.project_id
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", value) or not re.fullmatch(
+            r"[A-Za-z0-9_.]+", table
+        ):
+            raise ValueError("invalid BigQuery dataset/table identifier")
         query = f"""
             SELECT dataset, CAST(partition_date AS STRING) AS partition_date, status,
                    FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%SZ', last_refresh_at) AS last_refresh_at,
                    row_count, dq_status, run_id
-            FROM `{self.project_id}.{self.table}`
+            FROM `{value}.{table}`
             WHERE dataset = @dataset
             ORDER BY partition_date DESC
             LIMIT 1
@@ -242,16 +257,17 @@ def create_app(repository: Callable[[], StatusRepository] | None = None) -> Fast
                 freshness_sla_seconds=sla_seconds,
                 freshness_ok=None,
             )
-        age = _age_seconds(row.get("last_refresh_at"))
-        return DatasetFreshnessResponse(
-            name=name,
-            partition_date=str(row.get("partition_date")),
-            status=row.get("status"),
-            last_refresh_at=row.get("last_refresh_at"),
-            freshness_seconds=age,
-            freshness_sla_seconds=sla_seconds,
-            freshness_ok=(age is not None and age <= sla_seconds),
-        )
+        else:
+            age = _age_seconds(row.get("last_refresh_at"))
+            response = DatasetFreshnessResponse(
+                name=name,
+                partition_date=str(row.get("partition_date")),
+                status=row.get("status"),
+                last_refresh_at=row.get("last_refresh_at"),
+                freshness_seconds=age,
+                freshness_sla_seconds=sla_seconds,
+                freshness_ok=(age is not None and age <= sla_seconds),
+            )
         log.info(
             "freshness_lookup",
             extra={
