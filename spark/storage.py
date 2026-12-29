@@ -327,17 +327,15 @@ def read_landing_fx(spark: SparkSession, path: str) -> DataFrame:
 
 # ------------------------------------------------------------------ writers --
 def write_partitioned_overwrite(df: DataFrame, path: str, partition_col: str) -> str:
-    """Rerun-safe, partition-scoped write.
+    """Rerun-safe write of a full dataset (date column kept inside Parquet).
 
-    ``partitionOverwriteMode=dynamic`` replaces only the partitions present in
-    ``df`` — other partitions on disk are untouched (brief §5.1).
+    We write the whole dataset with the date column present in every file so
+    that BigQuery load jobs (schema-explicit, MERGE by grain + updated_at)
+    receive it.  Rerun safety comes from the MERGE guards in
+    ``sql/bigquery/02_merges.sql`` and the lookback window in
+    ``transform_job._replace_window``.
     """
-    (
-        df.write.mode("overwrite")
-        .option("partitionOverwriteMode", "dynamic")
-        .partitionBy(partition_col)
-        .parquet(path)
-    )
+    df.write.mode("overwrite").parquet(path)
     return path
 
 

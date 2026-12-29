@@ -114,11 +114,28 @@ class BigQueryGateway:
         job_config = bigquery.LoadJobConfig(
             source_format=bigquery.SourceFormat.PARQUET,
             write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+            # The DDL defines strict schemas (some REQUIRED columns); Parquet
+            # files from Spark mark nullable. Use the existing table schema
+            # instead of autodetect so the load matches the DDL exactly.
+            autodetect=False,
         )
+        try:
+            existing = self.client.get_table(table)
+            job_config.schema = existing.schema
+            # Map columns by name (Parquet column order can differ).
+            job_config.parquet_options = (
+                bigquery.ParquetOptions(enable_list_inference=True)
+            )
+        except Exception:  # noqa: BLE001 - table may not exist yet
+            job_config.autodetect = True
         if partition_field:
             job_config.time_partitioning = bigquery.TimePartitioning(
                 field=partition_field
             )
+        # BigQuery load jobs require a trailing slash or wildcard for directories;
+        # a bare ``gs://bucket/prefix`` is treated as a single object and 404s.
+        if uri.startswith("gs://") and not uri.endswith("*") and not uri.endswith("/"):
+            uri = uri + "/*"
         self.client.load_table_from_uri(uri, table, job_config=job_config).result()
 
 

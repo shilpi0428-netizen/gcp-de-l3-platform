@@ -253,8 +253,20 @@ def _replace_window(
         F.col(date_col) <= F.lit(anchor.isoformat())
     )
     existing = _read_if_exists(spark, path)
-    combined = existing.filter(~in_window).unionByName(df, allowMissingColumns=True) if existing is not None else df
+    if existing is not None:
+        combined = existing.filter(~in_window).unionByName(
+            df, allowMissingColumns=True
+        )
+        # The destination path is overwritten by this write; materialise the
+        # combined DataFrame first so Spark does not lazily re-read files that
+        # the overwrite is about to replace.
+        combined = combined.persist()
+        combined.count()
+    else:
+        combined = df
     write_partitioned_overwrite(combined, path, date_col)
+    if existing is not None:
+        combined.unpersist()
 
 
 def _check_threshold(source: str, good: int, bad: int, threshold: float) -> None:
