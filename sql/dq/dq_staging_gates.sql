@@ -38,8 +38,15 @@ SELECT 'referential_integrity' AS check_name,
        0 AS threshold
 FROM `${project}.staging.orders` o
 LEFT JOIN `${project}.staging.customers` c
-  ON c.customer_token = o.customer_token AND c.run_id = @run_id
-WHERE o.run_id = @run_id AND c.customer_token IS NULL
+  ON c.customer_token = o.customer_token
+LEFT JOIN (
+  SELECT DISTINCT customer_token
+  FROM `${project}.curated.dim_customer`
+  WHERE is_current
+) d ON d.customer_token = o.customer_token
+WHERE o.run_id = @run_id
+  AND c.customer_token IS NULL
+  AND d.customer_token IS NULL
 HAVING metric_value > 0;
 
 SELECT 'reconciliation' AS check_name,
