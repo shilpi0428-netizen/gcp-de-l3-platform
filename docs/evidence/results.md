@@ -1,6 +1,6 @@
 # Scenario evidence — automated results
 
-Generated 2026-12-28T12:30:06Z by `scripts/collect_evidence.py`.
+Generated 2026-12-29T03:18:10Z by `scripts/collect_evidence.py`.
 
 | # | Scenario | Test | Result |
 |---|---|---|---|
