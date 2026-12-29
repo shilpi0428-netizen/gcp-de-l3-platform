@@ -44,9 +44,20 @@ budget alert at $50 exists and why the runbook has a pause/teardown command.
 
 ## Spend log
 
-| Date | Item | Amount | Notes |
-|---|---|---|---|
-| *(to be filled after the live deploy run — screenshot under docs/evidence/spend-shots/)* | | | |
+Screenshot:
+[billing-current-month.png](./spend/billing-current-month.png)
 
-> Fill this table from Billing → Reports after the deploy: one row per service
-> that shows non-zero spend for the month.
+| Date | Item | Usage cost | Notes |
+|---|---|---:|---|
+| 2026-12-29 | Cloud Run | ₹15.65 | Current-month Billing Reports usage cost |
+| 2026-12-29 | Cloud Composer | ₹399.20 | Current-month Billing Reports usage cost |
+| 2026-12-29 | Artifact | ₹0.00 | Current-month usage |
+| 2026-12-29 | Registry | ₹0.00 | Current-month usage |
+| 2026-12-29 | Secret Manager | ₹0.00 | Current-month usage |
+| 2026-12-29 | Cloud Logging | ₹0.00 | Current-month usage |
+| 2026-12-29 | Usage subtotal | ₹414.85 | Cloud Run + Cloud Composer |
+| 2026-12-29 | Actual billed total | ₹0.00 | Screenshot bottom shows ₹0.00; Free Trial credits covered the charges |
+
+Currency: INR. The report's usage costs show ₹414.85 before credits. The
+bottom of the screenshot reports a final total of ₹0.00, indicating that Free
+Trial credits covered the current-month charges.

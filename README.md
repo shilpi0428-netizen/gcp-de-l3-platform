@@ -207,9 +207,23 @@ everywhere, and partition-level idempotency via MERGE on `run_id`.
 
 ## Actual GCP spend
 
-| Item | Amount |
-|---|---|
-| *(pending billing-account cost export — see `docs/evidence/spend.md`)* | Not captured |
+Current-month Billing Reports screenshot captured on 2026-12-29:
+[billing-current-month.png](docs/evidence/spend/billing-current-month.png).
+
+| Item | Usage cost | Notes |
+|---|---:|---|
+| Cloud Run | ₹15.65 | Current-month usage |
+| Cloud Composer | ₹399.20 | Current-month usage |
+| Artifact | ₹0.00 | Current-month usage |
+| Registry | ₹0.00 | Current-month usage |
+| Secret Manager | ₹0.00 | Current-month usage |
+| Cloud Logging | ₹0.00 | Current-month usage |
+| Usage subtotal | ₹414.85 | Cloud Run + Cloud Composer |
+| Actual billed total shown | ₹0.00 | Free Trial credits covered the charges |
+
+Currency: INR. The screenshot shows usage costs before credits and a final
+reported total of ₹0.00 because Free Trial credits covered the current-month
+charges.
 
 ## Tests
 
