@@ -18,8 +18,8 @@ CREATE OR REPLACE TABLE `${project}.marts.reconciliation_exceptions` PARTITION B
       FALSE AS in_grace
     FROM `${project}.curated.order_reconciliation` r
     WHERE r.reconciliation_status = 'mismatch'
-      AND r.order_date BETWEEN @start_date AND @end_date
-      AND r.order_date <= DATE_SUB(@run_date, INTERVAL @grace_days DAY)
+      AND r.order_date BETWEEN DATE(@start_date) AND DATE(@end_date)
+      AND r.order_date <= DATE_SUB(DATE(@run_date), INTERVAL @grace_days DAY)
   ),
   order_without_items AS (
     SELECT r.order_date AS event_date,
@@ -30,11 +30,11 @@ CREATE OR REPLACE TABLE `${project}.marts.reconciliation_exceptions` PARTITION B
       r.items_total,
       r.order_total AS difference,
       r.reconciliation_status AS status,
-      r.order_date > DATE_SUB(@run_date, INTERVAL @grace_days DAY) AS in_grace
+      r.order_date > DATE_SUB(DATE(@run_date), INTERVAL @grace_days DAY) AS in_grace
     FROM `${project}.curated.order_reconciliation` r
     WHERE r.reconciliation_status IN ('items_missing', 'items_pending')
-      AND r.order_date BETWEEN @start_date AND @end_date -- exclude records still inside their arrival grace window
-      AND r.order_date <= DATE_SUB(@run_date, INTERVAL @grace_days DAY)
+      AND r.order_date BETWEEN DATE(@start_date) AND DATE(@end_date) -- exclude records still inside their arrival grace window
+      AND r.order_date <= DATE_SUB(DATE(@run_date), INTERVAL @grace_days DAY)
   ),
   items_without_order AS (
     SELECT oi.order_date AS event_date,
@@ -49,10 +49,10 @@ CREATE OR REPLACE TABLE `${project}.marts.reconciliation_exceptions` PARTITION B
     FROM `${project}.curated.order_items` oi
       LEFT JOIN `${project}.curated.orders` o ON o.order_id = oi.order_id
     WHERE o.order_id IS NULL
-      AND oi.order_date BETWEEN @start_date AND @end_date -- outside the grace window (an items file can beat the API by hours)
-      AND oi.order_date <= DATE_SUB(@run_date, INTERVAL @grace_days DAY)
+      AND oi.order_date BETWEEN DATE(@start_date) AND DATE(@end_date) -- outside the grace window (an items file can beat the API by hours)
+      AND oi.order_date <= DATE_SUB(DATE(@run_date), INTERVAL @grace_days DAY)
   )
-SELECT @run_date AS detected_date,
+SELECT DATE(@run_date) AS detected_date,
   exception_type,
   order_id,
   item_id,
@@ -63,7 +63,7 @@ SELECT @run_date AS detected_date,
   in_grace
 FROM mismatch
 UNION ALL
-SELECT @run_date,
+SELECT DATE(@run_date),
   exception_type,
   order_id,
   item_id,
@@ -74,7 +74,7 @@ SELECT @run_date,
   in_grace
 FROM order_without_items
 UNION ALL
-SELECT @run_date,
+SELECT DATE(@run_date),
   exception_type,
   order_id,
   item_id,

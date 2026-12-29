@@ -11,8 +11,8 @@ CREATE OR REPLACE TABLE `${project}.marts.repeat_purchase_rate_30d` PARTITION BY
     SELECT o.customer_token,
       COUNT(*) AS order_count_30d
     FROM `${project}.curated.orders` o
-    WHERE o.order_date BETWEEN DATE_SUB(@run_date, INTERVAL 29 DAY)
-      AND @run_date
+    WHERE o.order_date BETWEEN DATE_SUB(DATE(@run_date), INTERVAL 29 DAY)
+      AND DATE(@run_date)
     GROUP BY o.customer_token
   ),
   with_segment AS (
@@ -27,7 +27,7 @@ CREATE OR REPLACE TABLE `${project}.marts.repeat_purchase_rate_30d` PARTITION BY
         WHERE is_current
       ) d ON d.customer_token = w.customer_token
   )
-SELECT @run_date AS as_of_date,
+SELECT DATE(@run_date) AS as_of_date,
   segment,
   COUNT(*) AS customers_total,
   COUNTIF(order_count_30d >= 2) AS repeat_customers,

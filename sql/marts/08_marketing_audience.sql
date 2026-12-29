@@ -6,7 +6,7 @@
 -- No raw PII columns: only the token, region and segment.
 CREATE OR REPLACE TABLE `${project}.marts.marketing_audience` PARTITION BY run_date CLUSTER BY region_code,
   segment AS
-SELECT @run_date AS run_date,
+SELECT DATE(@run_date) AS run_date,
   customer_token,
   COALESCE(region, 'UNKNOWN') AS region_code,
   COALESCE(segment, 'unknown') AS segment

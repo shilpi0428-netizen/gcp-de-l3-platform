@@ -328,7 +328,7 @@ VALUES (
 MERGE `${project}.curated.dim_customer_inferred` T USING (
   SELECT DISTINCT customer_token,
     'orders' AS source,
-    @partition_date AS valid_from,
+    DATE(@partition_date) AS valid_from,
     TRUE AS is_current,
     @run_id AS run_id
   FROM `${project}.curated.orders`
@@ -357,7 +357,7 @@ VALUES (
 -- --------------------------------------------------------------------------
 MERGE `${project}.ops_audit.partition_status` T USING (
   SELECT @dataset AS dataset,
-    @partition_date AS partition_date,
+    DATE(@partition_date) AS partition_date,
     @status AS status,
     CURRENT_TIMESTAMP() AS last_refresh_at,
     @row_count AS row_count,

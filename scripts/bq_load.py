@@ -192,6 +192,7 @@ class LoadResult:
     dq_failures: list[str] = field(default_factory=list)
     marts: list[str] = field(default_factory=list)
     status: str = "PROVISIONAL"
+    row_count: int = 0
 
 
 # (staging table, processed dataset dir, curated target)
@@ -325,6 +326,23 @@ def run_load(
         result.status = "PROVISIONAL"
     else:
         result.status = cfg.status
+    # Compute the actual row count for the partition from curated.orders (the
+    # loader may be invoked without --row-count; status-api must not show 0).
+    if not cfg.row_count:
+        try:
+            counted = gateway.query(
+                _render(
+                    "SELECT COUNT(*) AS n FROM `${project}.curated.orders` "
+                    "WHERE order_date = DATE(@partition_date)",
+                    project,
+                ),
+                params,
+            )
+            if counted:
+                params["row_count"] = int(counted[0].get("n") or 0)
+                result.row_count = params["row_count"]
+        except Exception:  # noqa: BLE001
+            pass
     status_stmt = _partition_status_sql(project)
     gateway.query(
         status_stmt,
